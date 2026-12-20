@@ -1,15 +1,11 @@
 # GROK MEME BOTS — Night Sniper Terminal
 
-Live multi-launchpad memecoin paper-trading dashboard for Grok Bots.
+Live multi-launchpad memecoin paper-trading dashboard.
 
-## Features
-- Multi-platform simulation (Pump.fun, Bonk, Raydium, Base)
-- Live new-pair stream that spawns coins continuously
-- Full P&L tracking starting at $200
-- Paper ledger, position management, bot status bar
-- Modern glass UI with filters and charts
+## Making it fully live
+The simulation runs by default. For real DexScreener data:
+1. Serve the file locally: `python -m http.server 8000`
+2. Open http://localhost:8000
+3. Browser CORS allows the public DexScreener endpoints when served from a local server.
 
-## Usage
-Open `index.html` in a browser. For best results serve locally (`python -m http.server`) to avoid CORS limits on real APIs.
-
-Paper-trading only. No live funds.
+Paper-trading only. Starting balance $200.
