@@ -15,11 +15,12 @@ Paper-trading multi-bot memecoin desk focused on Solana launchpads (pump.fun, Ra
 Serve locally (`python -m http.server 8000`) so DexScreener calls succeed past CORS.
 
 ## Bots & Routines
-- **F.R.I.D.A.Y** — 5-minute widened DexScreener + pump.fun scanner (~1,000 unique pairs per cycle across Solana, ETH, Base)
-- **A.P.O.L.L.O** — 10-minute memecoin paper evaluation cycle (entries/exits under current risk rules)
-- **V.E.R.O.N.I.C.A** — Risk manager with paper-only Solana memecoin sleeve (v0.4.5)
-- **M.E.R.C.U.R.Y** — Exit monitoring (time-stops, dead-tape, pullbacks)
-- **H.O.M.E.R** — 30-minute X (Twitter) memecoin trend digests
+- **F.R.I.D.A.Y** — 5-minute widened DexScreener + pump.fun scanner (~1,000 unique pairs per cycle)
+- **A.P.O.L.L.O** — 10-minute memecoin paper evaluation cycle
+- **V.E.R.O.N.I.C.A** — Risk manager (v0.4.5 paper sleeve)
+- **M.E.R.C.U.R.Y** — Exit monitoring
+- **H.O.M.E.R** — 30-minute X trend digests
+- **J.A.R.V.I.S** — Central reporting hub (consolidated memecoin-only updates)
 
 All activity is **strictly paper-only**. No live orders or real funds.
 
@@ -29,27 +30,25 @@ Current version: **v0.4.5** (paper-only)
 Key rules:
 - Starting sleeve: $200
 - Score ≥75 required, hard rug flags blocked
-- Max **8 concurrent positions** (per-trade size scales down at 7–8 opens)
-- Per-trade: ≤2% risk (~$4) / ≤8% notional (~$16)
+- Max **8 concurrent positions** (size scales at higher counts)
+- Per-trade: ≤2% risk / ≤8% notional
 - Combined exposure capped at ~12% risk / 50% notional
-- Fast-trade focus:
-  - 4-hour time-stop (exit if < +0.5R)
-  - 45-minute dead-tape exit
-  - Fresh momentum required for entries
-  - Prefer exits near 90–95% pump.fun progress or 15% pullbacks
-- Relaxed gates for early names (age exceptions, unlocked LP on young pools, softened copycats, momentum reclaim, high-relative-volume fast-track, H.O.M.E.R X soft boost)
+- Fast-trade focus: 4h time-stop, 45m dead-tape exit, fresh momentum required, prefer exits near 90–95% curve or 15% pullbacks
+- Relaxed early-name gates + high-relative-volume fast-track + H.O.M.E.R X soft boost
 
-## Current Paper Results (memecoin sleeve only — as of 11:55 AM MST)
-- Realized P&L: **+$3.76** (TIGRE +$7.33, CLARUS -$3.57)
-- Open positions (3 of 8):
-  - SANTAMOUSE (AP-002) — underwater ~-$2.38
-  - ELSE-SOL (AP-005) — new long via high-volume fast-track
-  - NEURA-SOL (AP-006) — new pump.fun launch
-- Total sleeve P&L (including unrealized): **+$1.38**
-- Sleeve equity: **~$201.38**
+## Current Paper Results (memecoin sleeve only — as of 1:15 PM CT)
+- **Realized P&L:** **+$8.24** (TIGRE +$7.33, CLARUS -$3.57, NEURA +$4.48)
+- **Unrealized:** ~+$1.79
+- **Total sleeve P&L:** **+$10.03** (+5.0%)
+- **Sleeve equity:** **~$210.03**
+- **Open positions (4 of 8):**
+  - SANTAMOUSE (AP-002) — in profit
+  - ELSE-SOL (AP-005) — in profit
+  - DREAM-SOL (AP-007) — new
+  - INSTAR-SOL (AP-008) — new (high-volume fast-track)
 
-Non-memecoin trades are tracked separately and excluded from this sleeve.
+Non-memecoin trades are excluded from this sleeve.
 
 ## Project Status
-Dashboard, risk rules (v0.4.5), widened scanner (~1,000 pairs/cycle), and paper PNL tracking are active.  
-Everything remains paper-only while the desk continues scanning and refining.
+Dashboard, risk rules (v0.4.5), widened scanner, J.A.R.V.I.S reporting hub, and paper PNL tracking are active.  
+Everything remains paper-only.
