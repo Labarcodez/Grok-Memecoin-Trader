@@ -4,11 +4,11 @@ from pathlib import Path
 import duckdb
 import numpy as np
 import pandas as pd
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mememl import config as C  # noqa: E402
 from mememl.data import launch as L  # noqa: E402
-from mememl.models import tape_gpt as TG  # noqa: E402
 from mememl.sim import simulate_one  # noqa: E402
 
 
@@ -57,5 +57,8 @@ def test_leaky_columns_never_used_as_features():
 
 
 def test_tokenizer_range():
+    pytest.importorskip("torch", reason="TapeGPT is an optional research model; torch is not a runtime dependency")
+    from mememl.models import tape_gpt as TG
+
     t = TG.tokenize_minute(np.array([-0.5, 0.0, 0.5, np.nan]), np.array([1.0, 3.0, 20.0, 5.0]), np.array([10.0, 50.0, 95.0, 50.0]))
     assert t.min() >= TG.SILENT and t.max() < TG.VOCAB and t[3] == TG.SILENT
