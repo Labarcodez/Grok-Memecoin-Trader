@@ -68,6 +68,15 @@ class Veronica(Agent):
                         "category": (r.get("narrative") or {}).get("category")})
         return out
 
+    # ---- non-negotiable safety -----------------------------------------------------------------
+    @staticmethod
+    def safety_gate(safety_report: dict | None) -> tuple[bool, list[str]]:
+        """Hard safety is deterministic policy, never an agent-reputation vote."""
+        if safety_report is None:
+            return False, ["safety report missing"]
+        flags = list(safety_report.get("hard_flags") or [])
+        return not flags, [f"safety veto: {flag}" for flag in flags]
+
     # ---- proposal -----------------------------------------------------------------------------
     def _propose(self, case: str, partial: bool = False) -> None:
         parts = self.parts.pop(case, None)
@@ -87,18 +96,10 @@ class Veronica(Agent):
         T = rec.get("T", 120)
         gates: dict[str, bool | None] = {"safety": None, "model": None, "tape": None, "risk": None}
         # ---- safety (S.E.N.T.I.N.E.L) ----
-        if sf is None:
-            hard.append("safety report missing")
-            gates["safety"] = False
-        else:
-            led = (ctx.agents.get("D.A.R.W.I.N").ledger if ctx.agents.get("D.A.R.W.I.N") else None)
-            if sf["hard_flags"] and led is not None and led.is_benched("S.E.N.T.I.N.E.L"):
-                reasons.append("S.E.N.T.I.N.E.L is benched on probation: its flag '" + sf["hard_flags"][0] + "' is advisory only")
-                gates["safety"] = True
-            else:
-                gates["safety"] = not sf["hard_flags"]
-                if sf["hard_flags"]:
-                    hard.append("safety veto: " + sf["hard_flags"][0])
+        safety_ok, safety_reasons = self.safety_gate(sf)
+        gates["safety"] = safety_ok
+        if not safety_ok:
+            hard.extend(safety_reasons)
         # ---- model (O.R.A.C.L.E, and S.A.G.E when the learner decides) ----
         vl = parts.get("valuation") or {}
         learner_on = bool(pol["learner"]["enabled"]) and vl.get("action") != "defer" and bool(vl)
@@ -221,9 +222,8 @@ class Veronica(Agent):
         rec["challenge"] = {k: v for k, v in ch.items() if k not in ("case", "mint")}
         stance, mult = ch["stance"], float(ch["size_mult"])
         mind = self.ctx.agents.get("D.A.R.W.I.N")
-        if stance != "accept" and mind is not None and mind.ledger.is_benched("K.A.R.E.N"):
-            ch = dict(ch, reasons=["K.A.R.E.N is benched on probation, advisory only: " + "; ".join(ch["reasons"][:1])])
-            stance, mult = "accept", 1.0
+        # Advisor reputation cannot silently convert an issued red-team veto into approval.
+        # Hard safety and red-team vetoes remain independent of the reward ledger.
         self.ctx.funnel["st_redteam_in"] += 1
         if stance == "veto" or mult <= 0:
             self.ctx.funnel["vetoed"] += 1
