@@ -50,3 +50,8 @@ What adapts: score calibration (Platt scaling), exit parameters, and the drift f
 ## Dashboard data flow
 
 `state.json` (full snapshot) → browser. In replay mode `frames.json` holds hourly snapshots the Desk tab scrubs through. No numbers are computed server-side for display only; the page derives nothing it cannot see in the snapshot except layout (e.g. summing exit reasons from the trade list).
+
+
+## Future live boundary
+
+The current package remains paper-only. Any future live adapter must be isolated from research agents and LLMs, receive only bounded intents approved by deterministic risk controls, and use an external signer boundary. See [LIVE_READINESS.md](LIVE_READINESS.md) for evidence, security, execution and promotion gates.
