@@ -145,3 +145,10 @@ swarm/providers/           live.py (GeckoTerminal, DexScreener, RugCheck), heliu
 legacy/index_v1.html       the old dashboard, kept for reference
 docs/                      architecture, agent reference, runbook
 ```
+
+
+## Engineering roadmap and future live readiness
+
+This project is intentionally paper-only today. Future live trading is a possible destination, not an automatic consequence of a positive replay. The hard promotion gates, signer isolation, execution requirements and staged rollout are documented in [Future live-trading readiness](docs/LIVE_READINESS.md). The measurable implementation sequence is in the [Research and engineering roadmap](docs/RESEARCH_ROADMAP.md).
+
+Hard contract/creator safety flags are non-negotiable: agent reputation or probation cannot override them. CI runs both the desk tests and ML research tests.
