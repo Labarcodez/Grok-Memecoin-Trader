@@ -39,7 +39,8 @@ Set `SWARM_LLM_MODEL` (required to enable) and `SWARM_LLM_API_KEY` or `XAI_API_K
 - **BENCHED** (header) means W.A.R.D.E.N proved a negative edge and the profile stops trading on it (`guarded` only). In the **Minds** tab, a benched *advisor* (S.A.G.E, S.E.N.T.I.N.E.L, S.P.E.C.T.E.R, K.A.R.E.N) has had its binding veto suspended by D.A.R.W.I.N until it earns its way back.
 - **Minds tab:** mood, trust and reward per agent, lives, and S.A.G.E's calibration. A flat mood means the desk is mostly watching, which is expected.
 - **Profiles:** `python -m swarm.cli run --profile explore|sage|gate|guarded` (default `explore`). To reproduce the held-out comparison: `bash scripts/ab_test.sh`. To refresh S.A.G.E's prior: `python -m swarm.cli pretrain` (validation block only).
-- "missed window" and "api budget deferred" count launches the free API budget could not fetch in time. They are expected and large.
+- "missed window" and "api budget deferred" count launches the free API budget could not fetch in time. They are expected and large on the GeckoTerminal feed and should be near zero on the Helius feed.
+- **Helius feed:** `meta.feed` in `state.json` (and the header label) shows whether the on-chain feed is live (`credits_today`, `daily_budget`, tracked tokens, reconnects). `python -m swarm.cli doctor` checks the key and decodes a live launch without printing the key. If the label says "GeckoTerminal (Helius down)", the stream is disconnected or the day's credit budget is spent (see `last_error`); it recovers by itself. To rotate a key, edit `helius.env` and restart.
 
 ## Known data quirks
 

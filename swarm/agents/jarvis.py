@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from swarm import secrets
 from swarm.agents.base import Agent
 from swarm.fsutil import replace_retry
 from swarm.schemas import describe
@@ -308,6 +309,17 @@ class Jarvis(Agent):
         return None
 
     # ---- the snapshot ---------------------------------------------------------------------------
+    feed_status_fn = None            # set by the CLI: a zero-argument callable returning the live feed's status dict
+
+    def _feed_status(self):
+        fn = self.feed_status_fn
+        if fn is None:
+            return None
+        try:
+            return _scrub(fn())
+        except Exception:  # noqa: BLE001 - a status read must never break the state write
+            return None
+
     def snapshot(self, light: bool = False) -> dict:
         ctx = self.ctx
         now = ctx.now()
@@ -345,7 +357,7 @@ class Jarvis(Agent):
         snap = {
             "meta": {"mode": ctx.mode, "label": self.label, "sim_time": now, "generated_at": time.time(), "policy_version": ctx.policy.version,
                      "paper_only": True, "sol_usd_assumed": sol, "started": self.t_first, "schema": 3, "profile": ctx.policy.policy.get("profile"),
-                     "flags": dict(ctx.flags)},
+                     "flags": dict(ctx.flags), "feed": self._feed_status()},
             "balance": {"equity_usd": _f(eq, 2), "start_usd": br.start_usd, "cash_usd": _f(br.cash, 2), "open_value_usd": _f(eq - br.cash, 2),
                         "pnl_usd": _f(eq - br.start_usd, 2), "pnl_pct": _f(eq / br.start_usd - 1, 4), "multiple": _f(eq / br.start_usd, 3),
                         "n_trades": len(br.closed), "wins": wins, "losses": len(br.closed) - wins,
@@ -452,7 +464,8 @@ class Jarvis(Agent):
         path.parent.mkdir(parents=True, exist_ok=True)
         snap = self.snapshot(light=light)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(snap, default=float, separators=(",", ":"), allow_nan=False) if _nan_safe(snap) else json.dumps(_scrub(snap), default=float, separators=(",", ":")))
+        text = json.dumps(snap, default=float, separators=(",", ":"), allow_nan=False) if _nan_safe(snap) else json.dumps(_scrub(snap), default=float, separators=(",", ":"))
+        tmp.write_text(secrets.scrub_json_text(text))      # the state file is published: no API key may ever be in it
         try:
             replace_retry(tmp, path)
         except PermissionError:          # a reader kept the file open for the whole retry window: skip this write, the next step writes again

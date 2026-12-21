@@ -1,8 +1,8 @@
 """Live paper-trading loop. Same agents, same policy, same bus as the historical replay; only the clock and the data source differ.
 
-One ``step()`` is one polling pass (about every 20-30 s):
+One ``step()`` is one pass (about every 20-30 s on the polled GeckoTerminal feed, about every 4 s on the Helius on-chain feed, whose data is in memory):
 
-  1. discover   new pump.fun pools from GeckoTerminal  -> a TokenState per launch, announced to every agent
+  1. discover   new pump.fun pools (GeckoTerminal, or Helius creation events) -> a TokenState per launch, announced to every agent
   2. prepare    for each (token, decision age T) that has come due: one batched snapshot call screens trade counts for ALL due
                 tokens; launches with >= min_trades get minute candles, but only up to a per-step API budget, chosen UNIFORMLY AT
                 RANDOM among the eligible (never by activity rank, so the live sample stays representative for calibration)
@@ -39,6 +39,7 @@ class LiveEngine:
                  discover_pages: int = 2, discover_every_s: float = 25.0):
         assert ctx.mode == "live"
         self.ctx, self.feed, self.order = ctx, feed, order
+        self.base_ohlcv, self.base_label_fetch = max_ohlcv_per_step, max_label_fetch_per_step
         self.max_ohlcv, self.max_label_fetch = max_ohlcv_per_step, max_label_fetch_per_step
         self.pages, self.discover_every = discover_pages, discover_every_s
         self.curve_map = LF.load_curve_map()
@@ -46,6 +47,7 @@ class LiveEngine:
         self.seq = itertools.count()
         self.pool_of: dict[str, str] = {}           # mint -> pool address
         self.exact_ts: dict[str, float] = {}        # mint -> exact creation time (bars are anchored on the minute before it)
+        self.anchored: set[str] = set()             # mints whose bars are anchored on the exact launch second (on-chain feed)
         self.prepped: set[tuple[str, int]] = set()
         self.deferred: set[tuple[str, int]] = set()
         self.grad_cache: dict[str, tuple] = {}      # mint -> (grad, s2g)
@@ -78,8 +80,15 @@ class LiveEngine:
         now = ctx.now()
         t0 = time.time()
         self.stats["steps"] += 1
+        feed = self.feed
+        if hasattr(feed, "begin_step"):
+            feed.begin_step()
+        if hasattr(feed, "candle_budget"):                 # an on-chain feed serves candles from memory: no API budget to ration
+            self.max_ohlcv = feed.candle_budget(self.base_ohlcv)
+            self.max_label_fetch = feed.candle_budget(self.base_label_fetch) if self.max_ohlcv > self.base_ohlcv else self.base_label_fetch
+        every = feed.discover_interval(self.discover_every) if hasattr(feed, "discover_interval") else self.discover_every
         try:
-            if now - self._last_discover >= self.discover_every:
+            if now - self._last_discover >= every:
                 self._discover(now)
                 self._last_discover = now
             self._prepare(now)
@@ -114,13 +123,18 @@ class LiveEngine:
                 self.pool_of[mint] = p["pool"]            # remember it so it is not re-examined, but it is not a fresh launch
                 ctx.funnel["stale_discovery"] += 1
                 continue
-            anchor = float(int(p["created_ts"] // 60 * 60))   # bars are minute-aligned in live data (see mememl.live.features)
+            exact = bool(p.get("exact_bars"))
+            # GeckoTerminal candles sit on wall-clock minutes (anchor = the minute before launch, see mememl.live.features); the on-chain
+            # feed cuts its candles on the launch second itself, like the training bars
+            anchor = float(p["created_ts"]) if exact else float(int(p["created_ts"] // 60 * 60))
             meta = {"is_mayhem": None, "creator_id": None, "creator_past_tokens": None, "creator_past_rugs": None,
                     "initial_buy_sol": None, "dev_buy_pct": None, "pool": p["pool"], "created_exact_ts": p["created_ts"],
                     "discovered_lag_s": round(age, 1)}
             cols = {c: np.empty(0) for c in BAR_COLS}
             tok = TokenState(mint, p["symbol"], p["token_name"], anchor, meta, cols, 0, None, None)
             self.pool_of[mint], self.exact_ts[mint] = p["pool"], p["created_ts"]
+            if exact:
+                self.anchored.add(mint)
             ctx.market.add(tok)
             self.stats["discovered"] += 1
             for a in self.everyone:
@@ -192,7 +206,11 @@ class LiveEngine:
         if not c:
             return False
         sol = float(self.feed.sol_usd or self.ctx.market.sol_usd)
-        df = LF.candles_to_bars(pool, c, tok.created_ts + 1.0, sol, self.curve_map, horizon_s=horizon)
+        exact = tok.mint in self.anchored and bool(getattr(self.feed, "exact_anchor", lambda _p: False)(pool))
+        if exact:
+            df = LF.candles_to_bars(pool, c, tok.created_ts, sol, self.curve_map, horizon_s=horizon, anchor=tok.created_ts)
+        else:                                           # wall-clock-minute candles: anchor on the minute that contains the launch
+            df = LF.candles_to_bars(pool, c, float(int(tok.created_ts // 60 * 60)) + 1.0, sol, self.curve_map, horizon_s=horizon)
         if df is None or not len(df):
             return False
         if trim:
@@ -298,6 +316,7 @@ class LiveEngine:
             ctx.market.drop(mint)
             for d in (self.pool_of, self.exact_ts, self.grad_cache, self.grad_checked):
                 d.pop(mint, None)
+            self.anchored.discard(mint)
         if len(self.pool_of) > 30000:
             self.pool_of = {m: p for m, p in self.pool_of.items() if m in ctx.market.tokens}
         if len(self.prepped) > 20000:

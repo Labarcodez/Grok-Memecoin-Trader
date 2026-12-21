@@ -37,6 +37,21 @@ def _prior_path(a) -> Path | None:
     return pth if pth.exists() else None
 
 
+def _make_feed(mode: str, data: Path):
+    """auto: Helius when a key is available locally (env or helius.env / .env), otherwise the keyless GeckoTerminal feed.
+    Returns (feed, name). The key is read, registered for scrubbing and never printed."""
+    from swarm import secrets
+    from swarm.providers.live import LiveFeed
+    secrets.load_local_env([data.parent, Path.cwd().parent])
+    key = secrets.helius_key()
+    if mode == "gecko" or (mode == "auto" and not key):
+        return LiveFeed(), "geckoterminal"
+    if not key:
+        sys.exit("--feed helius needs a Helius key: set HELIUS_API_KEY (or put HELIUS_API_KEY=... in a local helius.env or .env file)")
+    from swarm.providers.helius import FallbackFeed, HeliusFeed
+    return FallbackFeed(HeliusFeed(key, usage_path=data / "helius_usage.json"), LiveFeed()), "helius"
+
+
 def _summary(ctx, run: dict | None = None) -> dict:
     """Everything the A/B comparison needs, from the finished desk (all numbers come from the paper broker and the agents' own books)."""
     import numpy as np
@@ -101,6 +116,27 @@ def cmd_doctor(a) -> int:
             line("RugCheck summary", feed.rugcheck(pools[0]["token"]) is not None)
     except Exception as e:  # noqa: BLE001
         line("live APIs", False, f"{type(e).__name__}: {e}")
+    from swarm import secrets
+    secrets.load_local_env()
+    key = secrets.helius_key()
+    if not key:
+        print("  [--] Helius on-chain feed: no key configured, the desk uses GeckoTerminal (put HELIUS_API_KEY=... in a local helius.env to enable)")
+    else:
+        from swarm.providers.helius import HeliusFeed
+        hf = HeliusFeed(key, daily_credits=2000)                     # the check itself is capped at 2,000 credits
+        try:
+            hf.refresh_sol()
+            hf.ensure_running()
+            t0 = time.time()
+            while time.time() - t0 < 20 and not (hf.connected and hf.stats["creates_seen"] >= 1):
+                time.sleep(0.5)
+            line("Helius websocket", hf.connected, f"connected, {hf.stats['msgs']} messages" if hf.connected else secrets.scrub(hf.last_error or "no connection"))
+            line("Helius launch events", hf.stats["creates_seen"] >= 1, f"{hf.stats['creates_seen']} pump.fun launches decoded in {time.time() - t0:.0f}s, "
+                 f"SOL ${hf.sol_usd or 0:,.2f}, ~{hf.credits_today:.0f} credits used by this check")
+        except Exception as e:  # noqa: BLE001
+            line("Helius", False, secrets.scrub(f"{type(e).__name__}: {e}"))
+        finally:
+            hf.close()
     print("all good" if ok else "problems found")
     return 0 if ok else 1
 
@@ -109,11 +145,12 @@ def cmd_run(a) -> int:
     from swarm import checkpoint
     from swarm.desk import BAR_ORDER, build_desk
     from swarm.live import LiveEngine
-    from swarm.providers.live import LiveFeed
     data = Path(a.data)
     data.mkdir(parents=True, exist_ok=True)
     pol = data / "policy.json"
-    feed = LiveFeed()
+    feed, feed_name = _make_feed(a.feed, data)
+    if a.interval is None:
+        a.interval = 4.0 if feed_name == "helius" else 20.0
     ctx = build_desk(mode="live", data_dir=data, sol_usd=60.0, policy_path=pol if pol.exists() else None, llm=_llm(), log_bus=True,
                      profile=a.profile, sage_prior=_prior_path(a), seed=a.seed)
     if not pol.exists():
@@ -127,13 +164,18 @@ def cmd_run(a) -> int:
         if info:
             print("resumed:", info if "error" not in info else f"checkpoint unreadable ({info['error']}), starting fresh")
     jarvis = ctx.agents["J.A.R.V.I.S"]
-    ctx.agents["J.A.R.V.I.S"].label = "LIVE · paper"
+    if hasattr(feed, "status"):
+        jarvis.feed_status_fn = feed.status
+    base_label = "LIVE · paper"
+    jarvis.label = base_label
     end = time.time() + a.minutes * 60 if a.minutes else float("inf")
     last_ck = time.time()
-    print(f"paper desk running; {a.minutes or 'unlimited'} min; interval {a.interval}s; data in {data}")
+    print(f"paper desk running; {a.minutes or 'unlimited'} min; interval {a.interval}s; data feed: {feed_name}; data in {data}")
     try:
         while time.time() < end:
             st = eng.step()
+            if hasattr(feed, "mode_label"):
+                jarvis.label = f"{base_label} · {feed.mode_label}"
             jarvis.write()
             if time.time() - last_ck > 120:
                 checkpoint.save(ctx, eng, ck)
@@ -147,6 +189,8 @@ def cmd_run(a) -> int:
     finally:
         jarvis.write()
         checkpoint.save(ctx, eng, ck)
+        if hasattr(feed, "close"):
+            feed.close()
     return 0
 
 
@@ -221,8 +265,10 @@ def main(argv=None) -> int:
     sub.add_parser("doctor").set_defaults(fn=cmd_doctor)
     r = sub.add_parser("run")
     r.add_argument("--minutes", type=float, default=0, help="stop after this long (0 = until interrupted)")
-    r.add_argument("--interval", type=float, default=20.0, help="seconds between polling passes")
-    r.add_argument("--ohlcv-per-step", type=int, default=5, help="candle fetches per pass (API budget)")
+    r.add_argument("--interval", type=float, default=None, help="seconds between passes (default 4 with the Helius feed, 20 with GeckoTerminal)")
+    r.add_argument("--ohlcv-per-step", type=int, default=5, help="GeckoTerminal candle fetches per pass (API budget; the Helius feed has none)")
+    r.add_argument("--feed", default="auto", choices=["auto", "helius", "gecko"],
+                   help="data source: auto = Helius if a key is configured locally, else GeckoTerminal; GeckoTerminal is also the automatic fallback")
     r.add_argument("--data", default=str(ROOT / "data"))
     r.add_argument("--fresh", action="store_true", help="ignore any checkpoint")
     r.add_argument("--verbose", action="store_true")

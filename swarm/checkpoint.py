@@ -45,7 +45,8 @@ def save(ctx, engine, path: str | Path) -> Path:
         "agents": {n: {a: getattr(ctx.agents[n], a) for a in attrs if hasattr(ctx.agents[n], a)}
                    for n, attrs in AGENT_STATE.items() if n in ctx.agents},
         "engine": {"pool_of": engine.pool_of, "exact_ts": engine.exact_ts, "prepped": engine.prepped,
-                   "grad_cache": engine.grad_cache, "stats": dict(engine.stats)},
+                   "grad_cache": engine.grad_cache, "stats": dict(engine.stats),
+                   "anchored": set(engine.anchored)},
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -79,6 +80,7 @@ def load(ctx, engine, path: str | Path) -> dict | None:
         e = blob["engine"]
         engine.pool_of.update(e["pool_of"]); engine.exact_ts.update(e["exact_ts"]); engine.prepped |= e["prepped"]
         engine.grad_cache.update(e["grad_cache"]); engine.stats.update(e["stats"])
+        engine.anchored |= set(e.get("anchored", ()))
         # re-point the recalibration the policy remembers
         for T, rc in (ctx.policy.policy.get("model", {}).get("recal") or {}).items():
             if rc:

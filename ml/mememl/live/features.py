@@ -58,7 +58,7 @@ def v_sol_from_mcap(mcap_sol) -> np.ndarray:
 
 
 def candles_to_bars(pool: str, candles: list[list[float]], created_ts: float, sol_usd: float, curve_map: dict,
-                    horizon_s: float | None = None) -> pd.DataFrame:
+                    horizon_s: float | None = None, anchor: float | None = None) -> pd.DataFrame:
     """Candles are [ts, o, h, l, c, volume_usd]; returns DENSE 60-second bars like the corpus' phase-1 bars.
 
     * Offsets are ``candle_ts - floor(created_ts to the minute)``. Training bars are anchored on the exact launch time
@@ -68,13 +68,15 @@ def candles_to_bars(pool: str, candles: list[list[float]], created_ts: float, so
     * Missing minutes (no trades) are filled like the corpus does: price carried forward from the previous close,
       zero volume. Leading minutes before the first trade carry the first candle's open back to offset 0. With
       ``horizon_s`` the series is extended to that offset (the pool is known to have been observed that long).
+    * ``anchor``: when the candles are already cut on the launch second (the on-chain Helius feed), pass that second here: offsets are
+      then ``candle_ts - anchor`` exactly like training and the 30 s window skew above does not exist.
     * Curve progress comes from ``curve_from_mcap`` (monotone, extrapolating); ``v_sol`` is the analytic estimate.
     """
     if not candles or not sol_usd:
         return pd.DataFrame()
     c = np.asarray(candles, dtype=float)
-    t0 = int(created_ts // 60 * 60)
-    off = (c[:, 0] - t0).astype(int)
+    t0 = int(round(anchor)) if anchor is not None else int(created_ts // 60 * 60)
+    off = np.rint(c[:, 0] - t0).astype(int)
     keep = (off >= 0) & (c[:, 1] > 0) & (c[:, 4] > 0)
     c, off = c[keep], off[keep]
     if len(c) == 0:

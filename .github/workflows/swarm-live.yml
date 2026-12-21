@@ -76,7 +76,7 @@ jobs:
         run: |
           set -uo pipefail
           FLAG=""; [ "$FRESH" = "true" ] && FLAG="--fresh"
-          python -m swarm.cli run --minutes "$MINUTES" --interval 15 --data data $FLAG --verbose > run.log 2>&1 &
+          python -m swarm.cli run --minutes "$MINUTES" --interval 15 --feed gecko --data data $FLAG --verbose > run.log 2>&1 &
           PID=$!
           while kill -0 "$PID" 2>/dev/null; do
             sleep 60

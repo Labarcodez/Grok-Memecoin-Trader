@@ -44,6 +44,10 @@ set "VPY=%ROOT%\.venv\Scripts\python.exe"
 echo Installing or checking the Python packages ...
 "%VPY%" -m pip install --quiet --disable-pip-version-check -r requirements.txt
 if errorlevel 1 goto fail
+rem Optional on-chain data feed: a local helius.env (one line, HELIUS_API_KEY=...) next to this file or in the project folder.
+rem It is read into this window's environment only, never committed (.gitignore) and never printed or written to any state file.
+for %%F in ("%~dp0helius.env" "%ROOT%\helius.env") do if exist %%F for /f "usebackq eol=# tokens=1,* delims==" %%A in (%%F) do set "%%A=%%B"
+if defined HELIUS_API_KEY (echo Helius on-chain feed: key found, using it) else (echo Helius on-chain feed: no key found, using the slower public feeds)
 echo.
 echo Checking the desk and the live feeds ...
 "%VPY%" -m swarm.cli doctor
@@ -54,7 +58,7 @@ start "" http://127.0.0.1:8000/index.html
 
 :loop
 echo [%date% %time%] PAPER loop starting. Dashboard: http://127.0.0.1:8000/index.html
-"%VPY%" -m swarm.cli run --interval 15 --data data --verbose
+"%VPY%" -m swarm.cli run --data data --verbose
 echo The loop exited with code %errorlevel%. Restarting in 15 seconds (it resumes from its checkpoint).
 timeout /t 15 /nobreak >nul
 goto loop

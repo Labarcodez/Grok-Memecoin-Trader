@@ -6,6 +6,7 @@ data/bus.jsonl
 data/checkpoint.pkl
 data/*.tmp
 .env
+helius.env
 *.key
 /live/
 # files a local `swarm.cli run` writes into data/ (the live state is published on the `data` branch instead)
@@ -15,4 +16,5 @@ data/policy.json
 data/policy_history.jsonl
 data/bus.jsonl
 data/checkpoint.pkl
+data/helius_usage.json
 data/pretrain/

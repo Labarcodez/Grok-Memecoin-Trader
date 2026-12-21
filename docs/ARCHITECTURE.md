@@ -44,6 +44,7 @@ What adapts: score calibration (Platt scaling), exit parameters, and the drift f
 - J.A.R.V.I.S writes `state.json` (the dashboard's only input), appends every closed trade with its whole conversation to `trade_log.jsonl`, and, when enabled, a filtered bus log in `bus.jsonl` (not published; large).
 - `swarm/checkpoint.py` pickles the broker, market memory, labelling queues and agent state atomically, so a restart resumes where it stopped.
 - Live: `swarm/live.py` + `swarm/providers/live.py` poll GeckoTerminal for new pump.fun pools and candles, DexScreener for graduation status, and RugCheck for token reports, inside a request budget.
+- Live, on-chain (optional): `swarm/providers/helius.py` replaces the GeckoTerminal part with a Helius websocket (creation events + one account subscription per token). `FallbackFeed` routes to it while it is healthy and to GeckoTerminal when it is down or out of its daily credit budget; both use the same pool ids (a pump.fun pool is its bonding-curve address). Its candles are cut on the exact launch second (`candles_to_bars(..., anchor=)`), and `LiveEngine.anchored` remembers which tokens were registered that way. `swarm/secrets.py` loads keys from local files only and scrubs them from errors and from `state.json`.
 - Replay: `swarm/engine.py` + `swarm/providers/corpus.py` feed recorded launches through the same agents in simulated time.
 
 ## Dashboard data flow

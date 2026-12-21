@@ -33,9 +33,9 @@ Caveats on the replay: it is one 85-hour block (2026-07-11 to 2026-07-14) that i
 pip install -r requirements.txt
 python -m swarm.cli doctor                   # checks models, data and the live APIs
 scripts/run_local.sh                         # paper loop + dashboard at http://127.0.0.1:8000/index.html
-scripts\windows_start.bat                  # Windows: double-click; clones, installs, runs the paper loop and opens the dashboard (not yet tested on a clean Windows machine)
+scripts\windows_start.bat                  # Windows: double-click; clones, installs, runs the paper loop and opens the dashboard (ran on one Windows laptop; not tested on a clean machine)
 python -m swarm.cli replay --split test --frames 3600 --data data/replay   # rebuild the demo (needs the training corpus, not in this repo)
-python -m pytest tests -q                    # 18 tests
+python -m pytest tests -q                    # 55 desk tests (plus 43 in ml/tests)
 ```
 
 The dashboard is static, so any static host works (GitHub Pages, or `python -m http.server`). It shows live data when it can find a `state.json` that a run has written, and otherwise the bundled historical replay, clearly labelled **REPLAY**. Add `?src=replay` to force the replay.
@@ -98,10 +98,31 @@ python -m swarm.cli replay --profile explore --seed 7  # explore | sage | gate |
 bash scripts/ab_test.sh                              # the held-out A/B above (~5 min)
 ```
 
+## Faster data: the optional Helius on-chain feed
+
+With a free [Helius](https://www.helius.dev) key the desk stops polling GeckoTerminal for market data and reads pump.fun straight from the chain
+(`swarm/providers/helius.py`): launches arrive about a second after they are confirmed, each token's price comes from its bonding curve, and candles are
+cut on the exact launch second like the training bars. In a 7-minute live check it saw ~0.5 launches/s and missed no decision windows (the polled feed
+missed about 30%). Put the key in a local, git-ignored file; it is never committed, printed or written to `state.json`:
+
+```
+echo HELIUS_API_KEY=your-key> helius.env        # in the project folder (Windows launcher: next to the .bat file)
+python -m swarm.cli run --feed auto             # auto = Helius when a key is found, else GeckoTerminal; --feed gecko / helius to force
+```
+
+- **Cost.** Helius meters websocket data (2 credits per 0.1 MB; Free = 1,000,000 credits a month). Streaming every trade would burn that in a day and a half, so
+  the feed subscribes only to creation events (~400 credits/h) and to each token's curve account (~600/h): about 1,000 credits an hour, ~24,000 a day. A hard daily
+  budget (`HELIUS_DAILY_CREDITS`, default 30,000, kept across restarts) switches the desk back to GeckoTerminal when it is spent. Raise it only if your plan is larger.
+- **What it measures.** Price is exact. Volume and trade counts are lower bounds (an RPC node emits one account update per slot, so trades in the same ~0.4 s slot net out):
+  within ~6% of GeckoTerminal for ordinary tokens, up to ~2x low for the hottest. Models trained on gross volume therefore see slightly lower volume on hot tokens; the
+  scores in a live check ran a little lower than on the polled feed. This improves coverage and timing. It does not create an edge: the A/B found none.
+- **Only standard curves** (30 SOL / 1.073B tokens) are tracked; others are counted as `nonstandard_curve` (1 to 9% of launches in the checks I ran).
+- The GitHub Actions workflow stays on the keyless feed (`--feed gecko`); no key is stored on GitHub.
+
 ## What was and was not tested
 
-- **Tested:** 44 unit and integration tests; a held-out A/B of four policy profiles on the 41,042-launch test block; a full-corpus parity replay against the research simulator; a full gated replay of the held-out block; the live loop against the real GeckoTerminal, DexScreener and RugCheck APIs (minutes at a time), including a checkpoint save and resume; the dashboard in headless Chrome on desktop and phone widths.
-- **Not tested:** a multi-hour live run (and so the learner's behaviour on live data, where creator and holder features are missing); the 75-minute outcome labelling on live data (only with a shortened setting); the GitHub Actions workflow on GitHub.
+- **Tested:** 55 desk tests and 43 research-code tests (including the Helius feed on synthetic websocket messages and a full desk decision on chain bars); a held-out A/B of four policy profiles on the 41,042-launch test block; a full-corpus parity replay against the research simulator; a full gated replay of the held-out block; the live loop against the real GeckoTerminal, DexScreener and RugCheck APIs (minutes at a time), including a checkpoint save and resume; the Helius feed live for 7 minutes (0 missed windows, ~950 credits/hour, key absent from every file written); the dashboard in headless Chrome on desktop and phone widths.
+- **Not tested:** a multi-hour live run (and so the learner's behaviour on live data, where creator and holder features are missing); the 75-minute outcome labelling on live data (only with a shortened setting); the GitHub Actions workflow on GitHub; the Helius feed on Windows or for more than minutes at a time.
 - **Live data is thinner than the training data.** The free APIs give no creator history, dev buy, Mayhem flag or holder data, and the API budget limits coverage to a random sample of launches (shown as "missed window" and "api budget deferred" counts). The models were evaluated with features that exist live, but the research numbers used every launch.
 - The learner recalibrates scores and tunes exit parameters. It does **not** retrain the tree models: the training corpus is not in this repo.
 
@@ -119,6 +140,7 @@ data/replay/               historical replay shown by default; data/parity.json;
 data/ab/                   held-out A/B results (profiles gate / sage / explore) and the validation walk-forward
 tests/                     pytest suite
 scripts/                   run_local.sh, windows_start.bat, publish_state.sh
+swarm/providers/           live.py (GeckoTerminal, DexScreener, RugCheck), helius.py (on-chain feed), corpus.py (replay)
 .github/workflows/         ci.yml (tests, secret scan), swarm-live.yml (paper loop)
 legacy/index_v1.html       the old dashboard, kept for reference
 docs/                      architecture, agent reference, runbook
