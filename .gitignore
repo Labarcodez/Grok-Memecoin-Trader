@@ -15,3 +15,4 @@ data/policy.json
 data/policy_history.jsonl
 data/bus.jsonl
 data/checkpoint.pkl
+data/pretrain/

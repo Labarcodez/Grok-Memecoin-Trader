@@ -88,6 +88,7 @@ def test_caps_hold_when_many_candidates_arrive_together(tmp_path):
     for k in ("120", "300"):
         ctx.policy.policy["entry"]["launch"]["min_p_grad"][k] = 0.0           # test the risk caps, not the model gate
     ctx.policy.policy["redteam"]["enabled"] = False
+    ctx.policy.policy["learner"]["enabled"] = False                            # S.A.G.E would (rightly) abstain: this test is about the caps
     ctx.policy.policy["entry"]["launch"].update({"max_anomaly": 10.0, "max_copycat_sim": 10.0, "reject_degraded": False})
     ctx.policy.policy["limits"]["max_open_per_category"] = 99
     ctx.raise_errors = True

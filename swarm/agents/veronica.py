@@ -5,7 +5,7 @@ import copy
 from swarm import risk
 from swarm.agents.base import Agent
 
-NEEDED = ("scores", "safety", "anomaly", "narrative")
+NEEDED = ("scores", "safety", "anomaly", "narrative", "valuation")
 
 
 class Veronica(Agent):
@@ -13,7 +13,7 @@ class Veronica(Agent):
     role = "Risk and policy desk: gathers every opinion on a candidate, applies the written policy, sizes the position, owns policy changes"
     kind = "rules"
     subscribes = ("model.scores", "safety.report", "micro.anomaly", "narrative.report", "redteam.challenge", "atlas.validation",
-                  "warden.edge", "learn.proposal")
+                  "warden.edge", "learn.proposal", "model.value")
 
     def __init__(self, ctx, needed: tuple = NEEDED):
         super().__init__(ctx)
@@ -82,7 +82,7 @@ class Veronica(Agent):
                 rec[k] = {kk: vv for kk, vv in parts[k].items() if kk not in ("case", "mint")}
         pol = ctx.policy.policy
         ent = pol["entry"]["launch"]
-        sc, sf, an, na = (parts.get(k) for k in NEEDED)
+        sc, sf, an, na = (parts.get(k) for k in NEEDED[:4])
         reasons, hard = [], []
         T = rec.get("T", 120)
         gates: dict[str, bool | None] = {"safety": None, "model": None, "tape": None, "risk": None}
@@ -91,29 +91,53 @@ class Veronica(Agent):
             hard.append("safety report missing")
             gates["safety"] = False
         else:
-            gates["safety"] = not sf["hard_flags"]
-            if sf["hard_flags"]:
-                hard.append("safety veto: " + sf["hard_flags"][0])
-        # ---- model (O.R.A.C.L.E) ----
+            led = (ctx.agents.get("D.A.R.W.I.N").ledger if ctx.agents.get("D.A.R.W.I.N") else None)
+            if sf["hard_flags"] and led is not None and led.is_benched("S.E.N.T.I.N.E.L"):
+                reasons.append("S.E.N.T.I.N.E.L is benched on probation: its flag '" + sf["hard_flags"][0] + "' is advisory only")
+                gates["safety"] = True
+            else:
+                gates["safety"] = not sf["hard_flags"]
+                if sf["hard_flags"]:
+                    hard.append("safety veto: " + sf["hard_flags"][0])
+        # ---- model (O.R.A.C.L.E, and S.A.G.E when the learner decides) ----
+        vl = parts.get("valuation") or {}
+        learner_on = bool(pol["learner"]["enabled"]) and vl.get("action") != "defer" and bool(vl)
+        valmult = 1.0
         if sc is None:
             hard.append("model scores missing")
             gates["model"] = False
         else:
-            thr = ent["min_p_grad"][str(T)]
-            ok = sc["p_grad"] >= thr
-            if not ok:
-                hard.append(f"p_grad {sc['p_grad']:.3f} below the pre-registered gate {thr:.3f}")
-            else:
-                reasons.append(f"p_grad {sc['p_grad']:.3f} >= gate {thr:.3f} (top {100 * (1 - (sc.get('rank_pct') or 0)):.1f}% of validation scores)")
+            ok = True
+            if ent.get("use_pgrad_gate", True):
+                thr = ent["min_p_grad"][str(T)]
+                ok = sc["p_grad"] >= thr
+                if not ok:
+                    hard.append(f"p_grad {sc['p_grad']:.3f} below the pre-registered gate {thr:.3f}")
+                else:
+                    reasons.append(f"p_grad {sc['p_grad']:.3f} >= gate {thr:.3f} (top {100 * (1 - (sc.get('rank_pct') or 0)):.1f}% of validation scores)")
+            if pol["learner"]["enabled"] and not vl:
+                ok = False
+                hard.append("S.A.G.E valuation missing")
+            if learner_on:
+                if vl["action"] in ("enter", "probe"):
+                    valmult = float(vl["size_mult"])
+                    reasons.append(f"S.A.G.E: {vl['reasons'][0]}")
+                else:
+                    ok = False
+                    hard.append("S.A.G.E: " + (vl["reasons"][0] if vl.get("reasons") else "no edge after costs"))
             if sc["degraded"] and ent.get("reject_degraded", True):
                 ok = False
                 hard.append(f"model inputs degraded ({sc['ood_n']} features outside the training range)" if sc["ood_n"] else "model inputs missing")
             gates["model"] = ok
         # ---- tape + narrative (S.P.E.C.T.E.R, H.O.M.E.R) ----
         tape_ok = True
+        led = (ctx.agents.get("D.A.R.W.I.N").ledger if ctx.agents.get("D.A.R.W.I.N") else None)
         if an and an["score"] > ent["max_anomaly"]:
-            tape_ok = False
-            hard.append(f"tape anomaly {an['score']:.2f} above {ent['max_anomaly']}")
+            if led is not None and led.is_benched("S.P.E.C.T.E.R"):
+                reasons.append(f"S.P.E.C.T.E.R is benched on probation: tape anomaly {an['score']:.2f} is advisory only")
+            else:
+                tape_ok = False
+                hard.append(f"tape anomaly {an['score']:.2f} above {ent['max_anomaly']}")
         if na and na["copycat_sim"] > ent["max_copycat_sim"]:
             tape_ok = False
             hard.append(f"copycat of a recent launch (similarity {na['copycat_sim']:.2f})")
@@ -126,6 +150,11 @@ class Veronica(Agent):
         if ctx.flags.get("halted"):
             desk_ok = False
             hard.append(f"halted: {ctx.flags.get('halt_reason', '')}")
+        mind = ctx.agents.get("D.A.R.W.I.N")
+        aff = mind.affect if mind is not None and pol["affect"]["enabled"] else None
+        if aff is not None and aff.cooling(ctx.now()):
+            desk_ok = False
+            hard.append(f"cooling off after a losing run until {int(aff.cooldown_until - ctx.now())}s from now (frustration {aff.frustration:.1f})")
 
         size, stop = 0.0, pol["exit"]["hard_stop"]
         if not hard:
@@ -133,7 +162,11 @@ class Veronica(Agent):
             # orders that are decided but still inside their latency window are not positions yet, but they ARE committed: count them,
             # otherwise several candidates that arrive within one minute could each see "0 open" and together break every cap
             pend = self._pending_buys()
-            size = risk.size_usd(pol, eq, len(ctx.broker.positions) + len(pend))
+            size = risk.size_usd(pol, eq, len(ctx.broker.positions) + len(pend)) * valmult
+            if aff is not None:
+                size *= aff.size_mult()                      # mood can only shrink a position, never grow it past the cap
+                if aff.size_mult() < 0.999:
+                    reasons.append(f"mood: fear {aff.fear:.2f}, confidence {aff.confidence:.2f} -> size x{aff.size_mult():.2f}")
             opens = []
             for p in ctx.broker.positions.values():
                 t = ctx.market.get(p.mint)
@@ -187,6 +220,10 @@ class Veronica(Agent):
         rec = self.ctx.records.get(case, {})
         rec["challenge"] = {k: v for k, v in ch.items() if k not in ("case", "mint")}
         stance, mult = ch["stance"], float(ch["size_mult"])
+        mind = self.ctx.agents.get("D.A.R.W.I.N")
+        if stance != "accept" and mind is not None and mind.ledger.is_benched("K.A.R.E.N"):
+            ch = dict(ch, reasons=["K.A.R.E.N is benched on probation, advisory only: " + "; ".join(ch["reasons"][:1])])
+            stance, mult = "accept", 1.0
         self.ctx.funnel["st_redteam_in"] += 1
         if stance == "veto" or mult <= 0:
             self.ctx.funnel["vetoed"] += 1

@@ -66,7 +66,7 @@ const S = {
   hideKinds: new Set(['outcome', 'heartbeat']), onlyAgents: new Set(), q: '', rightPane: 'feed', selCase: null, openMsgs: new Set(),
   parity: null, archive: null, agentNames: [], error: null, lastLoad: 0, tradeSel: null,
 };
-const TABS = [['desk', 'Desk'], ['bus', 'Agent bus'], ['trades', 'Trades'], ['agents', 'Agents'], ['evidence', 'Evidence'], ['learning', 'Learning'], ['archive', 'Grok archive']];
+const TABS = [['desk', 'Desk'], ['bus', 'Agent bus'], ['trades', 'Trades'], ['agents', 'Agents'], ['evidence', 'Evidence'], ['learning', 'Learning'], ['minds', 'Minds'], ['archive', 'Grok archive']];
 
 async function load(initial) {
   const want = new URLSearchParams(location.search).get('src');
@@ -120,7 +120,7 @@ function render() {
   app.appendChild(tabBar());
   const body = h('div', { id: 'body' });
   app.appendChild(body);
-  ({ desk: tabDesk, bus: tabBus, trades: tabTrades, agents: tabAgents, evidence: tabEvidence, learning: tabLearning, archive: tabArchive }[S.tab] || tabDesk)(body, d);
+  ({ desk: tabDesk, bus: tabBus, trades: tabTrades, agents: tabAgents, evidence: tabEvidence, learning: tabLearning, minds: tabMinds, archive: tabArchive }[S.tab] || tabDesk)(body, d);
   if (S.src === 'replay' && S.frames && S.frames.length && S.tab === 'desk') app.appendChild(replayBar());
   requestAnimationFrame(() => {
     window.scrollTo(0, keep.y);
@@ -158,7 +158,9 @@ function header(d) {
 function strip(d) {
   const e = d.edge || {}, neg = e.status === 'negative' || (e.ci_hi != null && e.ci_hi < 0);
   const txt = [h('b', { text: 'Paper money only. ' }), 'No wallet, no keys, no real orders. ',
-    (e.n_trades ? `Edge monitor on ${e.n_trades} closed trades: mean ${F.pct(e.mean_ret)} per trade, 95% CI [${F.pct(e.ci_lo)}, ${F.pct(e.ci_hi)}]. ` : 'Edge monitor is collecting its first trades. '),
+    (e.n_trades && e.ci_lo != null ? `Edge monitor on ${e.n_trades} closed trades: mean ${F.pct(e.mean_ret)} per trade, 95% CI [${F.pct(e.ci_lo)}, ${F.pct(e.ci_hi)}]. `
+      : e.n_trades ? `Only ${e.n_trades} closed trade${e.n_trades === 1 ? '' : 's'} so far: far too few for a confidence interval, so no conclusion about edge can be drawn (an average over this few trades is noise). `
+      : 'Edge monitor is collecting its first trades. '),
     e.live_ready ? '' : 'NOT ready for real money: it needs ≥300 trades with the whole interval above zero, and paper fills ignore MEV, failed transactions and queue position.'];
   return h('div', { class: 'strip' + (neg ? ' neg' : '') }, txt);
 }
@@ -583,6 +585,84 @@ function tabLearning(body) {
         h('td', { style: 'white-space:normal;max-width:360px', class: v ? (v.accept ? 'up' : 'dn') : 'amb', text: v ? (v.accept ? 'ACCEPTED · ' : 'rejected · ') + (v.reasons || []).join('; ') : 'pending' })); }) : h('tr', null, h('td', { colspan: 4, class: 'empty', text: 'No proposals yet: the learner needs enough labelled launches first.' })))))));
   body.appendChild(h('div', { style: 'height:12px' }));
   body.appendChild(panel('Hourly digests', 'J.A.R.V.I.S\'s own summary lines', h('ul', { class: 'clean' }, (st.digests || []).map(d => h('li', { text: F.clock(d.t) + ' — ' + d.text })))));
+}
+
+
+// ---------------------------------------------------------------- MINDS: mood, reward ledger, lives, the learner
+function meter(label, v, lo, hi, tone) {
+  const p = Math.max(0, Math.min(100, 100 * ((v == null ? lo : v) - lo) / (hi - lo)));
+  return h('div', { class: 'meter' }, h('div', { class: 'ml', text: label }),
+    h('div', { class: 'mb' }, h('i', { class: tone || '', style: 'width:' + p.toFixed(1) + '%' })), h('div', { class: 'mv', text: v == null ? '–' : (v >= 0 && lo < 0 ? '+' : '') + (+v).toFixed(2) }));
+}
+function lineChart(series, w, hgt, lo, hi) {
+  const svg = s('svg', { viewBox: `0 0 ${w} ${hgt}`, class: 'lc', preserveAspectRatio: 'none' });
+  [0, 0.5, 1].forEach(f => svg.appendChild(s('line', { x1: 0, x2: w, y1: hgt * f, y2: hgt * f, stroke: '#2b2019', 'stroke-width': 1 })));
+  series.forEach(se => {
+    const n = se.v.length; if (n < 2) return;
+    const pts = se.v.map((v, i) => `${(w * i / (n - 1)).toFixed(1)},${(hgt * (1 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo))).toFixed(1)}`).join(' ');
+    svg.appendChild(s('polyline', { points: pts, fill: 'none', stroke: se.c, 'stroke-width': 1.6 }));
+  });
+  return svg;
+}
+function calibChart(cal) {
+  const W = 360, H = 260, pad = 34, lo = -0.30, hi = 0.30;
+  const X = v => pad + (W - pad - 8) * (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo), Y = v => H - pad - (H - pad - 8) * (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo);
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cal' });
+  [-0.3, -0.15, 0, 0.15, 0.3].forEach(v => { svg.appendChild(s('line', { x1: X(v), x2: X(v), y1: 8, y2: H - pad, stroke: '#2b2019' })); svg.appendChild(s('line', { x1: pad, x2: W - 8, y1: Y(v), y2: Y(v), stroke: '#2b2019' }));
+    svg.appendChild(s('text', { x: X(v), y: H - pad + 14, fill: '#6f6154', 'font-size': 9, 'text-anchor': 'middle' }, (v * 100).toFixed(0) + '%')); svg.appendChild(s('text', { x: pad - 4, y: Y(v) + 3, fill: '#6f6154', 'font-size': 9, 'text-anchor': 'end' }, (v * 100).toFixed(0) + '%')); });
+  svg.appendChild(s('line', { x1: X(lo), y1: Y(lo), x2: X(hi), y2: Y(hi), stroke: '#6f6154', 'stroke-dasharray': '4 3' }));
+  svg.appendChild(s('line', { x1: pad, x2: W - 8, y1: Y(0), y2: Y(0), stroke: '#ffa21f', 'stroke-width': 1, opacity: .6 }));
+  cal.forEach(c => { const r = Math.max(3, Math.min(11, 2 + Math.log10(c.n + 1) * 2.2)); svg.appendChild(s('circle', { cx: X(+c.pred), cy: Y(+c.real), r, fill: c.T === 120 ? '#6aa8ff' : '#b48cff', opacity: .75 }, s('title', {}, `T=${c.T}s · predicted ${(c.pred * 100).toFixed(1)}% · realised ${(c.real * 100).toFixed(1)}% · n=${c.n}`))); });
+  svg.appendChild(s('text', { x: W / 2, y: H - 4, fill: '#a2907c', 'font-size': 10, 'text-anchor': 'middle' }, 'predicted net return of the candidate'));
+  svg.appendChild(s('text', { x: 10, y: 14, fill: '#a2907c', 'font-size': 10 }, 'realised'));
+  return svg;
+}
+function tabMinds(body) {
+  const st = S.state, m = st.minds;
+  if (!m || !m.darwin) { body.appendChild(h('div', { class: 'empty', text: 'This state file was written before the self-learning agents existed (no "minds" block). Run `python -m swarm.cli replay` or `run` with the current version.' })); return; }
+  const d = m.darwin, sg = m.sage || {}, a = d.affect || {}, hist = d.history || [];
+  body.appendChild(h('div', { class: 'note', style: 'margin-bottom:10px' },
+    h('b', { text: 'What this tab is. ' }), 'The "mood" numbers are control signals computed from paper outcomes. They make the desk smaller or more selective after losses (never bigger than the policy caps). They are not feelings, and nothing here experiences anything. ' +
+    'The ledger is a selection rule: an advisor whose recent calls keep costing the desk is benched (its binding veto is suspended) until it earns its way back. ' +
+    'A "life" ends when the paper bankroll can no longer fund a minimum position; the next life starts with a fresh paper sleeve and keeps everything learned. Profile: ' + (m.profile || '?') + '.'));
+  body.appendChild(h('div', { class: 'kpi', style: 'margin-bottom:12px' },
+    kpi('Profile', m.profile || '–'), kpi('Life', '#' + d.life), kpi('Death below', F.usd(d.ruin_equity)),
+    kpi('S.A.G.E labels', F.n((sg.n_labels || {})['120']) + ' / ' + F.n((sg.n_labels || {})['300'])),
+    kpi('Decisions', ['enter', 'probe', 'skip'].map(k => k + ' ' + F.n((sg.decisions || {})[k] || 0)).join(' · ')),
+    kpi('Own trades', 'exploit ' + (((sg.trades || {}).exploit || {}).n || 0) + ' · probe ' + (((sg.trades || {}).probe || {}).n || 0))));
+  const col = (i) => hist.map(r => r[i]);
+  body.appendChild(h('div', { class: 'grid g2' },
+    panel('Desk mood', a.enabled ? 'updated after every closed paper trade' : 'mood is switched off in this profile', h('div', null,
+      meter('valence', a.valence, -1, 1, a.valence >= 0 ? 'up' : 'dn'), meter('confidence', a.confidence, 0, 1), meter('fear', a.fear, 0, 1, 'dn'), meter('frustration', a.frustration, 0, 1, 'dn'), meter('curiosity', a.curiosity, 0, 1),
+      h('div', { class: 'kpi', style: 'margin-top:10px' }, kpi('Size multiplier', '×' + (a.size_mult == null ? '–' : (+a.size_mult).toFixed(2)), a.size_mult < 0.999 ? 'amb' : ''), kpi('Entry strictness', '×' + (a.kappa_mult == null ? '–' : (+a.kappa_mult).toFixed(2))),
+        kpi('Losing streak', String(a.streak == null ? '–' : a.streak)), kpi('Cooling off', a.cooling ? 'yes · ' + F.dur(a.cooldown_left_s) : 'no', a.cooling ? 'dn' : '')),
+      hist.length > 2 ? h('div', { style: 'margin-top:12px' }, h('div', { class: 'ps', text: 'history: fear (red) · confidence (blue) · valence (green)' }),
+        lineChart([{ v: col(3), c: '#ff5b5b' }, { v: col(2), c: '#6aa8ff' }, { v: col(1), c: '#35d68a' }], 360, 90, -1, 1)) : h('div', { class: 'ps', style: 'margin-top:10px', text: 'The mood only moves when a paper trade closes, so a desk that is mostly watching has a flat mood.' }))),
+    panel('Lives', 'the desk "dies" when its bankroll cannot fund a minimum position', h('div', { class: 'scroll', style: 'max-height:300px' }, h('table', { class: 'tbl' },
+      h('thead', null, h('tr', null, ['LIFE', 'TRADES', 'START', 'PEAK', 'END', 'PNL'].map(x => h('th', { text: x })))),
+      h('tbody', null, (d.lives || []).slice().reverse().map(l => h('tr', null, h('td', { text: '#' + l.life + (l.died_t == null ? ' · alive' : '') }), h('td', { text: String(l.trades) }), h('td', { text: F.usd(l.start_usd, 0) }), h('td', { text: F.usd(l.peak_usd, 0) }),
+        h('td', { text: l.end_usd == null ? '–' : F.usd(l.end_usd) }), h('td', { class: l.pnl_usd >= 0 ? 'up' : 'dn', text: F.sgn(l.pnl_usd) })))))))));
+  body.appendChild(h('div', { style: 'height:12px' }));
+  body.appendChild(panel('Reward ledger', 'reward = what the call did for the desk compared with not trading (blocking a loser pays, letting one through costs). 0 calls = no call whose outcome could be measured yet; e.g. S.E.N.T.I.N.E.L\'s Mayhem-mode exclusions have no measurable return', h('div', { class: 'scroll', style: 'max-height:420px' }, h('table', { class: 'tbl' },
+    h('thead', null, h('tr', null, ['AGENT', 'TRUST', 'AVG REWARD', 'CALLS', 'STATUS', 'LAST REASON'].map(x => h('th', { text: x })))),
+    h('tbody', null, (d.ledger || []).map(r => h('tr', null, h('td', { text: r.agent, style: 'color:' + agentColor(r.agent) }),
+      h('td', null, h('div', { class: 'tb' }, h('i', { style: 'width:' + (100 * r.trust).toFixed(0) + '%' })), ' ' + (+r.trust).toFixed(2)),
+      h('td', { class: r.recent == null ? '' : (r.recent >= 0 ? 'up' : 'dn'), text: r.recent == null ? '–' : (r.recent >= 0 ? '+' : '') + (+r.recent).toFixed(2) }), h('td', { text: F.n(r.n) }),
+      h('td', { class: r.benched ? 'dn' : '', text: r.benched ? 'BENCHED · probation ' + r.probation : (r.bench_count ? 'active (benched ' + r.bench_count + '×)' : 'active') }),
+      h('td', { style: 'white-space:normal;max-width:380px', text: r.why || '' }))))))));
+  if ((d.events || []).length) body.appendChild(h('div', { class: 'note', style: 'margin:8px 2px', text: 'Status changes: ' + d.events.slice(-6).map(e => `${e.agent} ${e.event} (${e.why})`).join(' · ') }));
+  body.appendChild(h('div', { style: 'height:12px' }));
+  const cal = sg.calibration || [];
+  body.appendChild(h('div', { class: 'grid g2' },
+    panel('S.A.G.E calibration', 'dots on the dashed line = honest predictions; below it in the positive half = over-optimistic (blue T=120s, violet T=300s)', cal.length ? h('div', null, calibChart(cal),
+      h('div', { class: 'ps', text: 'Each dot is a group of past candidates with similar predictions: x = what S.A.G.E predicted, y = what they actually earned net of costs. S.A.G.E only enters when this realised record, for predictions at least as optimistic, is itself above zero with a margin (the winner\'s-curse guard).' })) :
+      h('div', { class: 'empty', text: 'No calibration data yet: S.A.G.E needs labelled candidates (75 minutes after each decision).' })),
+    panel('What S.A.G.E has learned', 'weights are on standardised features: their size shows influence, not a promise of profit', h('div', null,
+      h('div', { class: 'kpi' }, kpi('Skill vs naive mean', sg.skill_vs_naive == null ? '–' : (sg.skill_vs_naive >= 0 ? '+' : '') + (+sg.skill_vs_naive).toFixed(5), sg.skill_vs_naive > 0 ? 'up' : 'amb'),
+        kpi('Exploit trades', String(((sg.trades || {}).exploit || {}).n || 0) + ' · mean ' + F.pct(((sg.trades || {}).exploit || {}).mean)), kpi('Probe trades', String(((sg.trades || {}).probe || {}).n || 0) + ' · mean ' + F.pct(((sg.trades || {}).probe || {}).mean))),
+      h('table', { class: 'tbl', style: 'margin-top:10px' }, h('thead', null, h('tr', null, ['FEATURE (T=' + (sg.weights_T || '?') + 's)', 'WEIGHT'].map(x => h('th', { text: x })))),
+        h('tbody', null, (sg.weights || []).map(w => h('tr', null, h('td', { text: w.feature }), h('td', { class: w.w >= 0 ? 'up' : 'dn', text: (w.w >= 0 ? '+' : '') + w.w }))))),
+      sg.prior ? h('div', { class: 'ps', style: 'margin-top:8px', text: 'Started from a prior learned on the validation block (' + Object.values(sg.prior.n || {}).join(' / ') + ' labels), never on the test block.' }) : h('div', { class: 'ps', style: 'margin-top:8px', text: 'Started blank: no prior.' })))));
 }
 
 // ---------------------------------------------------------------- ARCHIVE

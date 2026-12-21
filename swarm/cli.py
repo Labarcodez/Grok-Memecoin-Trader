@@ -3,6 +3,7 @@
   python -m swarm.cli doctor                      check models, data and the live APIs
   python -m swarm.cli run --minutes 330           live PAPER trading loop (resumes from data/checkpoint.pkl)
   python -m swarm.cli replay --limit 3000         historical replay of the held-out launches (needs the training corpus)
+  python -m swarm.cli pretrain                    replay the validation block to warm up S.A.G.E's prior (ml/models/sage_prior.json)
   python -m swarm.cli status                      one-screen summary of data/state.json
 
 Everything is paper. The loop has no wallet, no key and no order endpoint.
@@ -22,6 +23,46 @@ ROOT = Path(__file__).resolve().parent.parent
 def _llm():
     from swarm.llm import LLM
     return LLM.from_env()
+
+
+def _prior_path(a) -> Path | None:
+    """--sage-prior wins, then SWARM_SAGE_PRIOR, then the shipped ml/models/sage_prior.json if it exists. 'none' means start blank."""
+    import swarm
+    if getattr(a, "sage_prior", None):
+        return None if a.sage_prior.lower() == "none" else Path(a.sage_prior)
+    env = os.environ.get("SWARM_SAGE_PRIOR")
+    if env:
+        return Path(env)
+    pth = swarm.ML / "models" / "sage_prior.json"
+    return pth if pth.exists() else None
+
+
+def _summary(ctx, run: dict | None = None) -> dict:
+    """Everything the A/B comparison needs, from the finished desk (all numbers come from the paper broker and the agents' own books)."""
+    import numpy as np
+    br = ctx.broker
+    rets = [float(c["ret_net"]) for c in br.closed]
+    w = ctx.agents["W.A.R.D.E.N"].summary
+    sg, dw = ctx.agents.get("S.A.G.E"), ctx.agents.get("D.A.R.W.I.N")
+    out = {"profile": ctx.policy.policy.get("profile"), "policy_version": ctx.policy.version, "trades": len(rets),
+           "mean_net": float(np.mean(rets)) if rets else None, "median_net": float(np.median(rets)) if rets else None,
+           "win_rate": float(np.mean([r > 0 for r in rets])) if rets else None,
+           "total_pnl_usd": round(ctx.equity() - br.start_usd, 2), "equity_usd": round(ctx.equity(), 2), "start_usd_incl_refills": round(br.start_usd, 2),
+           "edge_verdict": w.get("status"), "edge_ci": [w.get("ci_lo"), w.get("ci_hi")], "edge_mean": w.get("mean_ret"), "funnel": dict(ctx.funnel),
+           "bus_dropped": getattr(ctx.bus, "dropped", None)}
+    if run:
+        out["run"] = run
+    if sg is not None:
+        sn = sg.snapshot()
+        out["sage"] = {"decisions": sn["decisions"], "n_labels": sn["n_labels"], "trades": sn["trades"], "skill_vs_naive": sn["skill_vs_naive"]}
+    if dw is not None:
+        sn = dw.snapshot()
+        out["lives"] = [{k: v for k, v in x.items() if k in ("life", "trades", "start_usd", "end_usd", "pnl_usd", "peak_usd")} for x in sn["lives"]]
+        out["n_lives"] = sn["life"]
+        out["benched_now"] = [r["agent"] for r in sn["ledger"] if r["benched"]]
+        out["bench_events"] = sum(1 for e in dw.ledger.events if e["event"] == "benched")
+        out["mood_end"] = sn["affect"]
+    return out
 
 
 def cmd_doctor(a) -> int:
@@ -73,7 +114,8 @@ def cmd_run(a) -> int:
     data.mkdir(parents=True, exist_ok=True)
     pol = data / "policy.json"
     feed = LiveFeed()
-    ctx = build_desk(mode="live", data_dir=data, sol_usd=60.0, policy_path=pol if pol.exists() else None, llm=_llm(), log_bus=True)
+    ctx = build_desk(mode="live", data_dir=data, sol_usd=60.0, policy_path=pol if pol.exists() else None, llm=_llm(), log_bus=True,
+                     profile=a.profile, sage_prior=_prior_path(a), seed=a.seed)
     if not pol.exists():
         ctx.policy.path = pol
         ctx.policy.history = data / "policy_history.jsonl"
@@ -115,7 +157,8 @@ def cmd_replay(a) -> int:
     src = CorpusSource(split=a.split, limit=a.limit or None, sample=a.sample)
     out = Path(a.data)
     out.mkdir(parents=True, exist_ok=True)
-    ctx = build_desk(mode="replay", data_dir=out, sol_usd=60.0, parity=a.parity, llm=None, log_bus=True, t0=src.t0 - 5)
+    ctx = build_desk(mode="replay", data_dir=out, sol_usd=60.0, parity=a.parity, llm=None, log_bus=True, t0=src.t0 - 5,
+                     profile=a.profile, sage_prior=_prior_path(a), seed=a.seed)
     j = ctx.agents["J.A.R.V.I.S"]
     j.label = f"REPLAY · {a.split} block"
     if a.frames:
@@ -123,10 +166,29 @@ def cmd_replay(a) -> int:
     eng = ReplayEngine(ctx, src, BAR_ORDER, on_progress=lambda e, s: print(f"  {e.n_events} events, {s:.0f}s", flush=True), jarvis=j)
     r = eng.run()
     j.write()
-    w = ctx.agents["W.A.R.D.E.N"].summary
-    print(json.dumps({"run": r, "trades": len(ctx.broker.closed), "verdict": w.get("status"), "mean_ret": w.get("mean_ret"),
-                      "ci": [w.get("ci_lo"), w.get("ci_hi")]}, indent=1, default=float))
+    res = _summary(ctx, r)
+    if a.export_prior:
+        Path(a.export_prior).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.export_prior).write_text(json.dumps(ctx.agents["S.A.G.E"].to_json()))
+        print("wrote S.A.G.E prior to", a.export_prior)
+    if a.result:
+        Path(a.result).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.result).write_text(json.dumps(res, indent=1, default=float))
+    print(json.dumps({k: res[k] for k in ("profile", "trades", "mean_net", "win_rate", "total_pnl_usd", "equity_usd", "edge_verdict", "edge_ci", "n_lives")
+                      if k in res}, indent=1, default=float))
     return 0
+
+
+def cmd_pretrain(a) -> int:
+    """Warm up S.A.G.E on the validation block. The test block never sees its own labels this way, so a test replay stays honest."""
+    import swarm
+    a.split = "val"
+    a.parity = False
+    a.frames = 0.0
+    a.sage_prior = a.sage_prior or "none"
+    a.export_prior = a.export_prior or str(swarm.ML / "models" / "sage_prior.json")
+    a.data = a.data or str(ROOT / "data" / "pretrain")
+    return cmd_replay(a)
 
 
 def cmd_status(a) -> int:
@@ -144,6 +206,13 @@ def cmd_status(a) -> int:
     return 0
 
 
+def _common(sp) -> None:
+    sp.add_argument("--profile", default="explore", choices=["explore", "sage", "gate", "guarded"],
+                    help="explore = learner + mood + ledger + lives (default); sage = learner only; gate = v0.5 model gate, no halts; guarded = v0.5 with loss halts")
+    sp.add_argument("--seed", type=int, default=7, help="seed for S.A.G.E's probe draws (the replay is deterministic for a given seed)")
+    sp.add_argument("--sage-prior", default="", help="path to a learned prior, or 'none' to start blank (default: ml/models/sage_prior.json if present)")
+
+
 def main(argv=None) -> int:
     sys.path.insert(0, str(ROOT))
     import swarm  # noqa: F401
@@ -157,6 +226,7 @@ def main(argv=None) -> int:
     r.add_argument("--data", default=str(ROOT / "data"))
     r.add_argument("--fresh", action="store_true", help="ignore any checkpoint")
     r.add_argument("--verbose", action="store_true")
+    _common(r)
     r.set_defaults(fn=cmd_run)
     p = sub.add_parser("replay")
     p.add_argument("--split", default="test")
@@ -165,7 +235,18 @@ def main(argv=None) -> int:
     p.add_argument("--parity", action="store_true", help="research config that mirrors the offline simulator (never for trading)")
     p.add_argument("--frames", type=float, default=0.0, help="record a dashboard frame every N simulated seconds")
     p.add_argument("--data", default=str(ROOT / "data" / "replay"))
+    p.add_argument("--result", default="", help="write the A/B summary JSON here")
+    p.add_argument("--export-prior", default="", help="write S.A.G.E's learned posterior here when the replay ends")
+    _common(p)
     p.set_defaults(fn=cmd_replay)
+    q = sub.add_parser("pretrain")
+    q.add_argument("--limit", type=int, default=0)
+    q.add_argument("--sample", type=float, default=None)
+    q.add_argument("--data", default="")
+    q.add_argument("--result", default="")
+    q.add_argument("--export-prior", default="")
+    _common(q)
+    q.set_defaults(fn=cmd_pretrain)
     s = sub.add_parser("status")
     s.add_argument("--data", default=str(ROOT / "data"))
     s.set_defaults(fn=cmd_status)

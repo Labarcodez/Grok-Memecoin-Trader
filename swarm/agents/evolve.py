@@ -84,7 +84,7 @@ class Evolve(Agent):
         sampled = zlib.crc32(rec["mint"].encode()) % SAMPLE_EVERY == 0
         shadow_ret, path = None, None
         tok = ctx.market.get(rec["mint"])
-        if tok is not None and tok.n and (passes or sampled or (sc and sc.get("p_grad", 0) >= SHADOW_MIN_P)) and not rec["meta"].get("is_mayhem"):
+        if tok is not None and tok.n and (passes or sampled or sc) and not rec["meta"].get("is_mayhem"):
             b = tok.bars()
             post = None
             if tok.post and grad and len(tok.post.get("sg", [])):

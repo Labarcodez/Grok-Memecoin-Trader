@@ -14,8 +14,8 @@
 ## One decision
 
 1. F.R.I.D.A.Y emits `candidate` for a launch at age 120 s or 300 s.
-2. H.O.M.E.R, O.R.A.C.L.E, S.E.N.T.I.N.E.L and S.P.E.C.T.E.R each answer with `narrative`, `scores`, `safety`, `anomaly`.
-3. V.E.R.O.N.I.C.A waits for all four, then publishes a `proposal` (approve and size, or reject with the first failing gate). Gates in order: safety, model, tape, risk limits.
+2. H.O.M.E.R, O.R.A.C.L.E, S.E.N.T.I.N.E.L and S.P.E.C.T.E.R each answer with `narrative`, `scores`, `safety`, `anomaly`; S.A.G.E answers O.R.A.C.L.E's `scores` with a `valuation` (enter / probe / skip, with its expected net return and uncertainty).
+3. V.E.R.O.N.I.C.A waits for all five, then publishes a `proposal` (approve and size, or reject with the first failing gate). Gates in order: safety, model, tape, risk limits.
 4. K.A.R.E.N publishes a `challenge` on approved proposals (accept, shrink, or veto).
 5. V.E.R.O.N.I.C.A publishes the `decision` (`enter` or `skip`). A.P.O.L.L.O publishes an `order`, then a `fill` after the modelled delay.
 6. M.E.R.C.U.R.Y watches the position and publishes `exit_signal`; A.P.O.L.L.O sells.
@@ -30,6 +30,14 @@
 E.V.O.L.V.E → `param_proposal` → A.T.L.A.S `validation` → V.E.R.O.N.I.C.A applies via the policy store → `policy_history.jsonl`. A proposal is accepted only if its out-of-sample gain has a 95% interval above zero on enough untouched candidates. In the full replay every proposal was rejected, correctly: the intervals included zero.
 
 What adapts: score calibration (Platt scaling), exit parameters, and the drift flags. What does not: the tree models themselves (the training corpus is not in this repo), and the entry gate threshold, which is fixed on validation data and pre-registered in the policy.
+
+## Self-learning layer (v0.6)
+
+- **Counterfactual labels.** E.V.O.L.V.E simulates the default exit for *every* scored candidate (not just traded ones) and publishes the result in `outcome.shadow_ret`. S.A.G.E and D.A.R.W.I.N both learn from that, so learning does not depend on risking money.
+- **S.A.G.E** (`swarm/agents/sage.py`, `swarm/learn/bayes.py`): Bayesian ridge regression per decision age on 20 features, with exponential forgetting (effective window about 3,000 labels) and a target winsorised at +200%. A prior can be pre-trained on the validation block (`swarm.cli pretrain`) and exported as `ml/models/sage_prior.json`; a live run starts from it and a checkpoint resumes from its own posterior. Probe draws use a seeded generator, so a replay is deterministic.
+- **D.A.R.W.I.N** (`swarm/agents/darwin.py`, with the mood and ledger classes in `swarm/affect.py`): see the README. Everything it does is a control signal on the paper desk. Mood is applied inside V.E.R.O.N.I.C.A (size multiplier, cooling-off) and S.A.G.E (entry strictness, probe rate) and can only tighten.
+- **Profiles** (`swarm/policy.py` `PROFILES`): `explore` (default: learner + mood + ledger + lives), `sage` (learner only), `gate` (v0.5 fixed gate, no halts), `guarded` (v0.5 exactly). The profile is part of the policy and is shown on the dashboard.
+- **Why the entry guard is what it is.** The first version entered whenever S.A.G.E's own lower bound was above zero; on the validation block those calls were systematically over-optimistic (171 entries, 14 trades, mean -2.8% with a 95% interval of -33% to +26%). Entry now also requires the realised record of past predictions at least that optimistic to be above zero by two standard errors (minimum 100 samples). The cost: a real edge confined to a rare tail needs thousands of labels before it is believed.
 
 ## State and persistence
 

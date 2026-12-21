@@ -1,6 +1,6 @@
 # NIGHT SNIPER // SWARM
 
-A **paper-trading** desk for brand-new Solana memecoin launches on pump.fun, run by 13 cooperating agents (ML models, rules, and an optional LLM layer) that talk to each other over a typed message bus. The dashboard (`index.html`) shows every stage, every paper trade, and every message the agents exchange.
+A **paper-trading** desk for brand-new Solana memecoin launches on pump.fun, run by 15 cooperating agents (ML models, rules, and an optional LLM layer) that talk to each other over a typed message bus. The dashboard (`index.html`) shows every stage, every paper trade, and every message the agents exchange.
 
 > **Strictly paper-only.** There is no wallet, no private key and no order endpoint anywhere in this repo, and CI scans the code for key material and transaction-signing calls. Nothing here trades real money, and that stays true until you explicitly decide otherwise.
 
@@ -14,7 +14,10 @@ The Grok bots (F.R.I.D.A.Y, A.P.O.L.L.O, V.E.R.O.N.I.C.A, M.E.R.C.U.R.Y, H.O.M.E
 |---|---|---|
 | Can the models rank launches by who will graduate? | **Yes.** Test AUC 0.90 (2 min after launch) and 0.96 (5 min); the top 1% of scores graduates 12× to 24× more often than average. | `ml/reports/EVALUATION.md` |
 | Does trading that ranking make money after costs? | **No edge found.** No selection has a positive mean net return, and none has a confidence interval above zero. | same report, offline simulation |
-| What happened when the full swarm traded the held-out block with the production gate (policy v0.5.0)? | **76 paper trades, mean −13.5% per trade (95% CI −22.4% to −3.9%), $200 → $138.57**, then the drawdown halt stopped trading. | replay in `data/replay/`, visible on the dashboard |
+| What happened when the full swarm traded the held-out block with the production gate (policy v0.5.0, with halts)? | **76 paper trades, mean −13.5% per trade (95% CI −22.4% to −3.9%), $200 → $138.57**, then the drawdown halt stopped trading. | an earlier v0.5 replay (numbers kept here; the bundled replay now shows the v0.6 `explore` run) |
+| What if the loss halts are removed and the same fixed gate keeps trading (v0.6, profile `gate`)? | **123 paper trades, mean −10.3% per trade (95% CI −17.5% to −3.2%), $200 → $103.84.** Removing the stop did not help: a strategy that loses on average loses more when allowed to continue. | `data/ab/gate_7.json` |
+| What do the self-learning agents do (profiles `sage` and `explore`, 3 seeds each)? | **0 full-size entries.** 1 to 7 small exploratory probe trades per run, ending between $195 and $206. That is noise around flat, not an edge. | `data/ab/`, `scripts/ab_test.sh` |
+| Did the learner find a profitable region on its own? | **No.** On validation it is well calibrated for launches it rates as losers (predicted −7% earns −7%) but over-optimistic for ones it rates as winners (153 rated positive at T=120 earned about −3%; 70 at T=300 earned about −8%): the winner's curse. It therefore refuses to enter until the realised record of similar calls beats costs, and that never happens on this data. | `data/ab/pretrain_val_walkforward.json` |
 | Does the swarm do the same thing as the research code? | **Yes.** On the whole 41,042-launch test block it took the same 20,459 trades with 100% identical exit reasons. | `data/parity.json` |
 | Is it ready for real money? | **No.** The edge monitor requires at least 300 closed trades with the whole 95% interval above zero. Paper fills also ignore MEV, failed transactions and queue position, all of which make real results worse. | W.A.R.D.E.N |
 
@@ -74,12 +77,30 @@ Everything on the page comes from `state.json`; the browser invents nothing. Tok
 
 The rule of the house is **"the LLM proposes, the ML scores, the risk agent disposes."** Agents never call each other: they publish typed messages and the bus delivers them in order. Only V.E.R.O.N.I.C.A can change policy, and only after A.T.L.A.S confirms the change on data the proposer did not fit. W.A.R.D.E.N benches the desk if the edge is proven negative. See `docs/ARCHITECTURE.md` and `docs/AGENTS.md`.
 
-Risk policy (v0.5.0): entry gate set at the top 3% of validation scores; at most 8 open positions, one per creator, three per category; about 8% of equity per trade; daily-loss halt at 10% and drawdown halt at 30%; exits at 90% curve, 15% trailing pullback, 30% hard stop, 30-minute time stop, 4-minute dead tape.
+Risk policy (v0.6.0, default profile `explore`): at most 8 open positions, one per creator, three per category; about 8% of equity per trade at most (mood and the learner can only make it smaller); **no daily-loss or drawdown halt** (they are paper-only limits and remain available as `--profile guarded`, which is v0.5 exactly); exits at 90% curve, 15% trailing pullback, 30% hard stop, 30-minute time stop, 4-minute dead tape. The fixed p_grad entry gate (top 3% of validation scores) is replaced by S.A.G.E's decision in `explore` and `sage`, and kept in `gate` and `guarded`.
+
+## The self-learning layer (v0.6)
+
+You asked for agents that learn on their own, with rewards, punishments and emotions. Here is what that is in this code, and what it is not.
+
+- **S.A.G.E (`swarm/agents/sage.py`)** is an online Bayesian model of the net return of every candidate. It learns from the counterfactual outcome of *every* scored launch, traded or not, so it never needs to lose money to learn. It decides **enter**, **probe** (a small exploratory buy of a top-decile candidate, with a 1% to 5% chance, so it can keep testing its own beliefs) or **skip**. It only enters when (a) its own estimate beats costs with a margin and (b) the realised record of its past predictions at least that optimistic, with at least 100 samples, is itself above zero by two standard errors. Rule (b) exists because rule (a) alone failed: see the evidence table.
+- **D.A.R.W.I.N (`swarm/agents/darwin.py`)** keeps the reward ledger, the desk's mood, and the lives. **Rewards and punishments:** every agent's call is scored against what *not trading* would have earned (blocking a loser pays, letting one through costs). Advisors (S.A.G.E, S.E.N.T.I.N.E.L, S.P.E.C.T.E.R, K.A.R.E.N) whose average reward stays below -0.20 over 80 calls are **benched**: their binding veto is suspended and they must earn a positive average over 120 probation calls to return. **Being turned off:** when the paper bankroll can no longer fund a minimum position the desk **dies**; the next life starts with a fresh $200 paper sleeve and keeps everything that was learned. Lifetime PnL counts every refill.
+- **Mood (`swarm/affect.py`)** is five numbers computed from outcomes: valence, confidence, fear (distance below a slowly decaying equity peak and the losing streak), frustration (consecutive losses, triggering a 20-minute cooling-off after 5) and curiosity (how uncertain S.A.G.E still is). They shrink the position size, raise the entry bar and change how often it probes. They can only make the desk **smaller or more selective, never bigger** than the policy caps (unit-tested over a 2,000-step random sequence of wins, losses and equity moves).
+
+**What this is not.** These are control signals, not feelings; nothing in the code experiences anything, and I will not claim otherwise. I deliberately did **not** put shutdown threats into the language-model prompts: a deterministic model cannot care, and pressure framing tends to make language models erratic or risk-seeking. "Being turned off" is a selection rule on the paper desk, which is the only form in which it can change behaviour.
+
+**What the test shows.** The mood, ledger and lives layer was barely exercised on the real data, because the learner almost never trades (so there are no losing streaks for fear to react to), and the A/B cannot say whether mood helps. Its mechanics are covered by `tests/test_learning_layer.py` (including a falling-market scenario where frustration reaches its maximum, the size multiplier drops to about ×0.4 and candidates are declined during the cooling-off, and a bankroll collapse that starts a second life). The honest summary: the learner's best move on this data is to mostly watch, and a layer that makes it trade more would just lose money, as the `gate` row shows.
+
+```bash
+python -m swarm.cli pretrain                         # warm S.A.G.E up on the validation block -> ml/models/sage_prior.json
+python -m swarm.cli replay --profile explore --seed 7  # explore | sage | gate | guarded
+bash scripts/ab_test.sh                              # the held-out A/B above (~5 min)
+```
 
 ## What was and was not tested
 
-- **Tested:** 18 unit and integration tests; a full-corpus parity replay against the research simulator; a full gated replay of the held-out block; the live loop against the real GeckoTerminal, DexScreener and RugCheck APIs (minutes at a time), including a checkpoint save and resume; the dashboard in headless Chrome on desktop and phone widths.
-- **Not tested:** a multi-hour live run; the 75-minute outcome labelling on live data (only with a shortened setting); the GitHub Actions workflow on GitHub.
+- **Tested:** 39 unit and integration tests; a held-out A/B of four policy profiles on the 41,042-launch test block; a full-corpus parity replay against the research simulator; a full gated replay of the held-out block; the live loop against the real GeckoTerminal, DexScreener and RugCheck APIs (minutes at a time), including a checkpoint save and resume; the dashboard in headless Chrome on desktop and phone widths.
+- **Not tested:** a multi-hour live run (and so the learner's behaviour on live data, where creator and holder features are missing); the 75-minute outcome labelling on live data (only with a shortened setting); the GitHub Actions workflow on GitHub.
 - **Live data is thinner than the training data.** The free APIs give no creator history, dev buy, Mayhem flag or holder data, and the API budget limits coverage to a random sample of launches (shown as "missed window" and "api budget deferred" counts). The models were evaluated with features that exist live, but the research numbers used every launch.
 - The learner recalibrates scores and tunes exit parameters. It does **not** retrain the tree models: the training corpus is not in this repo.
 
@@ -94,6 +115,7 @@ index.html, assets/        dashboard (vanilla JS, no dependencies)
 swarm/                     the agents, bus, paper broker, risk rules, live and replay engines, CLI
 ml/                        models and research code vendored from Labarcodez/Memecoin-ML-LLMs (see ml/VENDORED_FROM.txt)
 data/replay/               historical replay shown by default; data/parity.json; data/archive_grok.json
+data/ab/                   held-out A/B results (profiles gate / sage / explore) and the validation walk-forward
 tests/                     pytest suite
 scripts/                   run_local.sh, publish_state.sh
 .github/workflows/         ci.yml (tests, secret scan), swarm-live.yml (paper loop)

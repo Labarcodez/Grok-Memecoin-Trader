@@ -13,7 +13,7 @@ import pickle
 import time
 from pathlib import Path
 
-VERSION = 2
+VERSION = 3
 # agent name -> attributes that must survive a restart
 AGENT_STATE = {
     "A.P.O.L.L.O": ["pending"],
@@ -24,6 +24,8 @@ AGENT_STATE = {
     "V.E.R.O.N.I.C.A": ["day", "day_start_equity", "peak_equity"],
     "H.O.M.E.R": ["index"],
     "O.R.A.C.L.E": ["recal"],
+    "S.A.G.E": ["models", "cache", "mu_win", "rng", "counts", "calib", "base", "skill", "trades", "prior_info"],
+    "D.A.R.W.I.N": ["affect", "ledger", "life", "lives", "_seen_closed", "base_rate", "n_case_rewards", "last_trigger"],
     "J.A.R.V.I.S": ["trade_paths", "fills", "equity_series", "banners", "mkt_counts", "t_first", "digests", "creators"],
 }
 KEEP_RECORD_S = 6000.0

@@ -41,9 +41,9 @@ def portfolio_check(policy: dict, *, equity: float, cash: float, open_positions:
         why.append("already holding a token from this creator")
     if sum(1 for p in open_positions if p.get("category") == category) >= lim["max_open_per_category"] and category != "other":
         why.append(f"already {lim['max_open_per_category']} open in category '{category}'")
-    if day_start_equity > 0 and (equity / day_start_equity - 1) <= -lim["daily_loss_halt_frac"]:
+    if lim.get("daily_loss_halt_frac") and day_start_equity > 0 and (equity / day_start_equity - 1) <= -lim["daily_loss_halt_frac"]:
         why.append(f"daily loss halt ({equity / day_start_equity - 1:.1%} today)")
-    if peak_equity > 0 and (equity / peak_equity - 1) <= -lim["drawdown_halt_frac"]:
+    if lim.get("drawdown_halt_frac") and peak_equity > 0 and (equity / peak_equity - 1) <= -lim["drawdown_halt_frac"]:
         why.append(f"drawdown halt ({equity / peak_equity - 1:.1%} from peak)")
     return why
 

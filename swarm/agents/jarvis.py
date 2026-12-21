@@ -12,7 +12,7 @@ from swarm.agents.base import Agent
 from swarm.schemas import describe
 
 SUPPLY = 1e9
-HIGHLIGHT_KINDS = {"fill", "exit_signal", "edge", "policy_update", "param_proposal", "validation", "digest", "note", "outcome", "order"}
+HIGHLIGHT_KINDS = {"fill", "exit_signal", "edge", "policy_update", "param_proposal", "validation", "digest", "note", "outcome", "order", "mood", "reward", "life"}
 STAGES = [("NEW PAIR", "F.R.I.D.A.Y", "scan"), ("SAFETY", "S.E.N.T.I.N.E.L", "safety"), ("MODEL", "O.R.A.C.L.E", "model"),
           ("TAPE + NARRATIVE", "S.P.E.C.T.E.R / H.O.M.E.R", "tape"), ("RISK", "V.E.R.O.N.I.C.A", "risk"), ("RED TEAM", "K.A.R.E.N", "redteam"),
           ("BUY", "A.P.O.L.L.O", "buy"), ("SELL", "M.E.R.C.U.R.Y", "sell")]
@@ -103,7 +103,7 @@ class Jarvis(Agent):
         if m.corr and k not in ("heartbeat", "digest"):
             self._keep(m.corr, line, k, p)
         interesting = k in HIGHLIGHT_KINDS or (k == "proposal" and p.get("approve")) or (k == "decision" and p.get("action") == "enter") \
-            or k == "challenge"
+            or k == "challenge" or (k == "valuation" and p.get("action") in ("enter", "probe"))
         if interesting:
             self.highlights.append(line)
         if k == "fill":
@@ -343,7 +343,7 @@ class Jarvis(Agent):
             pairs.append(card)
         snap = {
             "meta": {"mode": ctx.mode, "label": self.label, "sim_time": now, "generated_at": time.time(), "policy_version": ctx.policy.version,
-                     "paper_only": True, "sol_usd_assumed": sol, "started": self.t_first, "schema": 2,
+                     "paper_only": True, "sol_usd_assumed": sol, "started": self.t_first, "schema": 3, "profile": ctx.policy.policy.get("profile"),
                      "flags": dict(ctx.flags)},
             "balance": {"equity_usd": _f(eq, 2), "start_usd": br.start_usd, "cash_usd": _f(br.cash, 2), "open_value_usd": _f(eq - br.cash, 2),
                         "pnl_usd": _f(eq - br.start_usd, 2), "pnl_pct": _f(eq / br.start_usd - 1, 4), "multiple": _f(eq / br.start_usd, 3),
@@ -357,6 +357,7 @@ class Jarvis(Agent):
             "banners": list(self.banners)[:6],
             "chatter": list(self.highlights)[-60:] if light else list(self.highlights)[-200:],
             "edge": {**warden.summary, "equity_curve": self.equity_series[-600:]} if warden.summary else {"status": "collecting", "n_trades": 0},
+            "minds": self._minds(light),
         }
         if light:
             snap["trades"] = [self._trade_row(c) for c in br.closed[-30:]][::-1]
@@ -379,6 +380,18 @@ class Jarvis(Agent):
             "market": {"tokens_in_memory": len(ctx.market.tokens), "launches_seen": self.mkt_counts["launches"]},
         })
         return snap
+
+    def _minds(self, light: bool) -> dict | None:
+        """Mood, reward ledger, lives and the learner's state: the 'inner life' of the desk, as plain numbers."""
+        d, sg = self.ctx.agents.get("D.A.R.W.I.N"), self.ctx.agents.get("S.A.G.E")
+        if d is None:
+            return None
+        out = {"darwin": d.snapshot(), "sage": sg.snapshot() if sg is not None else None, "profile": self.ctx.policy.policy.get("profile")}
+        if light:
+            out["darwin"].pop("history", None)
+            if out["sage"]:
+                out["sage"].pop("calibration", None)
+        return out
 
     def _dialogues(self) -> dict:
         """Whole conversations behind open positions, the latest closed trades, and the latest near misses."""

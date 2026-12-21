@@ -35,8 +35,10 @@ Set `SWARM_LLM_MODEL` (required to enable) and `SWARM_LLM_API_KEY` or `XAI_API_K
 
 - **LIVE vs REPLAY** is shown in the header. Replay is historical data and says so on the scrubber.
 - **STALE** means the last update is older than 30 minutes.
-- **HALTED** means V.E.R.O.N.I.C.A stopped new entries. A daily-loss halt (day down 10% or more) clears at the next UTC day. A drawdown halt (equity 30% or more below its peak) does **not** clear by itself; review the evidence, then start over with `--fresh` (or the `fresh` workflow input) if you want to continue.
-- **BENCHED** means W.A.R.D.E.N proved a negative edge.
+- **HALTED** only appears in profile `guarded` (v0.5): V.E.R.O.N.I.C.A stopped new entries. A daily-loss halt (day down 10% or more) clears at the next UTC day. A drawdown halt (equity 30% or more below its peak) does **not** clear by itself; review the evidence, then start over with `--fresh` (or the `fresh` workflow input) if you want to continue.
+- **BENCHED** (header) means W.A.R.D.E.N proved a negative edge and the profile stops trading on it (`guarded` only). In the **Minds** tab, a benched *advisor* (S.A.G.E, S.E.N.T.I.N.E.L, S.P.E.C.T.E.R, K.A.R.E.N) has had its binding veto suspended by D.A.R.W.I.N until it earns its way back.
+- **Minds tab:** mood, trust and reward per agent, lives, and S.A.G.E's calibration. A flat mood means the desk is mostly watching, which is expected.
+- **Profiles:** `python -m swarm.cli run --profile explore|sage|gate|guarded` (default `explore`). To reproduce the held-out comparison: `bash scripts/ab_test.sh`. To refresh S.A.G.E's prior: `python -m swarm.cli pretrain` (validation block only).
 - "missed window" and "api budget deferred" count launches the free API budget could not fetch in time. They are expected and large.
 
 ## Known data quirks

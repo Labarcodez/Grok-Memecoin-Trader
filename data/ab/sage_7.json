@@ -1,0 +1,92 @@
+{
+ "profile": "sage",
+ "policy_version": "v0.6.0",
+ "trades": 7,
+ "mean_net": 0.149410603181904,
+ "median_net": -0.06009111894506134,
+ "win_rate": 0.42857142857142855,
+ "total_pnl_usd": 6.15,
+ "equity_usd": 206.15,
+ "start_usd_incl_refills": 200.0,
+ "edge_verdict": "collecting",
+ "edge_ci": [
+  -0.07298761719408062,
+  0.4407903108493721
+ ],
+ "edge_mean": 0.149410603181904,
+ "funnel": {
+  "new_pairs": 41042,
+  "migrations_seen": 792,
+  "checked": 80576,
+  "candidates": 44178,
+  "st_safety_in": 44178,
+  "rejected": 44168,
+  "st_safety_pass": 20459,
+  "st_model_in": 20459,
+  "rejected_inactive": 36085,
+  "rejected_already_graduated": 313,
+  "st_model_pass": 24,
+  "st_tape_in": 24,
+  "st_tape_pass": 10,
+  "st_risk_in": 10,
+  "st_risk_pass": 10,
+  "proposed": 10,
+  "st_redteam_in": 10,
+  "st_redteam_pass": 7,
+  "approved": 7,
+  "entries": 7,
+  "exits": 7
+ },
+ "bus_dropped": 0,
+ "run": {
+  "events": 964268,
+  "wall_s": 75.58283829689026
+ },
+ "sage": {
+  "decisions": {
+   "skip": 44048,
+   "probe": 130
+  },
+  "n_labels": {
+   "120": 21490,
+   "300": 22980
+  },
+  "trades": {
+   "exploit": {
+    "n": 0,
+    "mean": null
+   },
+   "probe": {
+    "n": 7,
+    "mean": 0.1494
+   }
+  },
+  "skill_vs_naive": 0.00011
+ },
+ "lives": [
+  {
+   "life": 1,
+   "start_usd": 200.0,
+   "peak_usd": 206.14781947300585,
+   "trades": 7,
+   "end_usd": null,
+   "pnl_usd": 6.147819473005833
+  }
+ ],
+ "n_lives": 1,
+ "benched_now": [],
+ "bench_events": 0,
+ "mood_end": {
+  "valence": 0.055,
+  "confidence": 0.434,
+  "fear": 0.212,
+  "frustration": 0.0,
+  "curiosity": 0.504,
+  "size_mult": 1.0,
+  "kappa_mult": 1.0,
+  "streak": 0,
+  "cooling": false,
+  "cooldown_left_s": 0.0,
+  "enabled": false
+ }
+}

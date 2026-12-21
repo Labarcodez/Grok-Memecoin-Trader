@@ -17,6 +17,10 @@ KINDS: dict[str, dict[str, Any]] = {
     "safety": {"case": str, "mint": str, "hard_flags": list, "soft_flags": list, "score": NUM},
     "anomaly": {"case": str, "mint": str, "score": NUM, "flags": list},
     "narrative": {"case": str, "mint": str, "category": str, "copycat_sim": NUM, "heat": NUM},
+    "valuation": {"case": str, "mint": str, "action": str, "mu": NUM, "sigma": NUM, "lcb": NUM, "size_mult": NUM, "reasons": list},
+    "mood": {"mood": dict, "trigger": str},
+    "reward": {"event": str, "rewards": dict},
+    "life": {"event": str, "life": int},
     "proposal": {"case": str, "mint": str, "approve": bool, "size_usd": NUM, "stop_pct": NUM, "reasons": list},
     "challenge": {"case": str, "mint": str, "stance": str, "size_mult": NUM, "reasons": list, "source": str},
     "decision": {"case": str, "mint": str, "action": str, "size_usd": NUM, "stop_pct": NUM, "reasons": list},
@@ -35,7 +39,7 @@ KINDS: dict[str, dict[str, Any]] = {
 
 TOPICS = {  # kind -> topic (routing key); subscriptions match on topic
     "candidate": "scan.candidate", "scores": "model.scores", "safety": "safety.report", "anomaly": "micro.anomaly",
-    "narrative": "narrative.report", "proposal": "risk.proposal", "challenge": "redteam.challenge", "decision": "risk.decision",
+    "narrative": "narrative.report", "valuation": "model.value", "mood": "affect.mood", "reward": "ledger.reward", "life": "ledger.life", "proposal": "risk.proposal", "challenge": "redteam.challenge", "decision": "risk.decision",
     "order": "exec.order", "fill": "exec.fill", "exit_signal": "exit.signal", "outcome": "learn.outcome", "edge": "warden.edge",
     "param_proposal": "learn.proposal", "validation": "atlas.validation", "policy_update": "risk.policy", "digest": "jarvis.digest",
     "heartbeat": "sys.heartbeat", "note": "sys.note",
@@ -77,6 +81,19 @@ def describe(kind: str, p: dict) -> str:
         return f"{sym}: {len(p['hard_flags'])} hard / {len(p['soft_flags'])} soft safety flags" + (f" - {p['hard_flags'][0]}" if p["hard_flags"] else "")
     if kind == "anomaly":
         return f"{sym}: tape anomaly {_f(p['score'])}" + (f" ({', '.join(p['flags'][:2])})" if p["flags"] else "")
+    if kind == "valuation":
+        return (f"{sym}: S.A.G.E expects {p['mu']:+.1%} net (lower bound {p['lcb']:+.1%}) -> {p['action'].upper()}"
+                + (f" at x{p['size_mult']:.2f}" if p["action"] in ("probe", "enter") else ""))
+    if kind == "mood":
+        m = p["mood"]
+        return (f"desk mood ({p['trigger']}): valence {m['valence']:+.2f}, confidence {m['confidence']:.2f}, fear {m['fear']:.2f}, "
+                f"frustration {m['frustration']:.2f}, curiosity {m['curiosity']:.2f} -> size x{m['size_mult']:.2f}")
+    if kind == "reward":
+        r = p["rewards"]
+        top = sorted(r.items(), key=lambda kv: kv[1])
+        return f"{p['event']}: " + ", ".join(f"{a} {v:+.2f}" for a, v in (top[:2] + top[-2:] if len(top) > 4 else top))
+    if kind == "life":
+        return p.get("text") or f"life {p['life']}: {p['event']}"
     if kind == "narrative":
         return f"{sym}: narrative '{p['category']}', copycat similarity {_f(p['copycat_sim'])}"
     if kind == "proposal":

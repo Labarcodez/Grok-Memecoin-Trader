@@ -1,7 +1,7 @@
 import numpy as np
 
 from swarm import risk
-from swarm.policy import DEFAULT_POLICY, PolicyStore
+from swarm.policy import DEFAULT_POLICY, PolicyStore, apply_profile
 from swarm.rules import exit_reason, simulate_path
 
 
@@ -34,6 +34,7 @@ def test_sizing_respects_caps():
     why = risk.portfolio_check(pol, equity=200.0, cash=200.0, open_positions=[{"value_usd": 90.0, "creator": 1, "category": "dog"}] * 1,
                                size=16.0, creator=1, category="dog", day_start_equity=200.0, peak_equity=200.0)
     assert any("creator" in w for w in why)
+    pol = apply_profile(pol, "guarded")                          # v0.5 settings: only this profile has loss halts
     halt = risk.portfolio_check(pol, equity=170.0, cash=170.0, open_positions=[], size=10.0, creator=None, category="other",
                                 day_start_equity=200.0, peak_equity=200.0)
     assert any("daily loss halt" in w for w in halt)
@@ -42,6 +43,8 @@ def test_sizing_respects_caps():
 def test_policy_changes_bump_version_and_log(tmp_path):
     st = PolicyStore(tmp_path / "p.json", tmp_path / "h.jsonl")
     v = st.apply([{"path": "exit.trail_pullback", "new": 0.2}], why="test")
-    assert v == "v0.5.1" and st.get("exit.trail_pullback") == 0.2
+    base = PolicyStore().policy["version"]
+    major_minor, patch = base.rsplit(".", 1)
+    assert v == f"{major_minor}.{int(patch) + 1}" and st.get("exit.trail_pullback") == 0.2
     assert (tmp_path / "h.jsonl").read_text().count("\n") == 1
     assert PolicyStore(tmp_path / "p.json").get("exit.trail_pullback") == 0.2

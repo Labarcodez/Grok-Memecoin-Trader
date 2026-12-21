@@ -165,6 +165,11 @@ class PaperBroker:
                             "entry_price": pos.entry_price, "exit_price": pos.fills[-1].price})
         del self.positions[pos.case]
 
+    def refill(self, usd: float) -> None:
+        """Start a new paper life: add ``usd`` of fresh paper capital. ``start_usd`` grows with it so lifetime PnL stays equity - start_usd."""
+        self.cash += usd
+        self.start_usd += usd
+
     # ---- accounting ---------------------------------------------------------------------------
     def mark(self, pos: Position, price: float) -> float:
         """Liquidation-free mark: qty * spot * SOL/USD (impact not applied; shown separately by the dashboard)."""

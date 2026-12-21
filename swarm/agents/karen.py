@@ -23,7 +23,7 @@ class Karen(Agent):
         thr = pol["entry"]["launch"]["min_p_grad"][str(rec.get("T", 120))]
         mult, why, veto = 1.0, [], False
         # marginal edge: barely over the gate
-        if sc.get("p_grad") is not None and sc["p_grad"] < 1.25 * thr:
+        if pol["entry"]["launch"].get("use_pgrad_gate", True) and sc.get("p_grad") is not None and sc["p_grad"] < 1.25 * thr:
             mult *= 0.6
             why.append(f"p_grad {sc['p_grad']:.3f} is within 25% of the gate: little margin")
         # wide reliability interval relative to the score

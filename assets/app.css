@@ -190,3 +190,15 @@ ul.clean li{margin:3px 0}
 .rbar .tl{font-family:var(--mono);font-size:11.5px;color:var(--gold);white-space:nowrap}
 .err{border:1px solid #5a2a2a;background:#220f0f;color:#ffb3b3;border-radius:10px;padding:14px;margin:20px 0;font-family:var(--mono);font-size:13px}
 ::-webkit-scrollbar{width:9px;height:9px} ::-webkit-scrollbar-thumb{background:#2e2218;border-radius:6px}
+
+/* Minds tab */
+.meter{display:grid;grid-template-columns:92px 1fr 48px;gap:8px;align-items:center;margin:6px 0;font-family:var(--mono);font-size:11px}
+.meter .ml{color:var(--mut);text-transform:uppercase;letter-spacing:.08em;font-size:10px}
+.meter .mb{height:7px;background:#2a1f17;border-radius:4px;overflow:hidden}
+.meter .mb i{display:block;height:100%;background:linear-gradient(90deg,var(--orange),var(--amber))}
+.meter .mb i.up{background:var(--up)} .meter .mb i.dn{background:var(--dn)}
+.meter .mv{text-align:right;color:var(--tx)}
+.tb{display:inline-block;width:70px;height:6px;background:#2a1f17;border-radius:3px;overflow:hidden;vertical-align:middle}
+.tb i{display:block;height:100%;background:linear-gradient(90deg,var(--orange),var(--amber))}
+svg.lc{width:100%;height:90px;display:block;background:#100b08;border-radius:6px}
+svg.cal{width:100%;max-width:420px;height:auto;display:block;background:#100b08;border-radius:6px}
