@@ -201,7 +201,7 @@ class Jarvis(Agent):
 
     def _digest(self, now: float) -> None:
         f, w = self.ctx.funnel, self.ctx.agents["W.A.R.D.E.N"].summary
-        text = (f"Hour digest: {f['checked']} launches scored so far, {f['entries']} entered, {f['exits']} closed; equity ${self.ctx.equity():.2f} "
+        text = (f"Hour digest: {f['checked']} decision points checked so far, {f['entries']} entered, {f['exits']} closed; equity ${self.ctx.equity():.2f} "
                 f"(start ${self.ctx.broker.start_usd:.0f}); edge monitor: {w.get('status', 'collecting')} on {w.get('n_trades', 0)} closed trades.")
         llm = getattr(self.ctx, "llm", None)
         if llm is not None and getattr(llm, "enabled", False):
@@ -320,7 +320,7 @@ class Jarvis(Agent):
         stages = []
         for label, who, key in STAGES:
             if key == "scan":
-                stages.append({"label": label, "agent": who, "in": f["checked"], "pass": f["checked"] - f["rejected_inactive"] - f["rejected_already_graduated"]})
+                stages.append({"label": label, "agent": who, "in": f["checked"], "pass": max(0, f["checked"] - f["rejected_inactive"] - f["rejected_already_graduated"])})
             elif key == "buy":
                 stages.append({"label": label, "agent": who, "in": f["st_redteam_pass"], "pass": f["entries"]})
             elif key == "sell":

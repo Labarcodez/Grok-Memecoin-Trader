@@ -293,3 +293,12 @@ def test_snapshot_carries_the_minds_block_and_every_bus_message_was_valid(tmp_pa
     m = snap["minds"]
     assert {"affect", "ledger", "lives", "life"} <= set(m["darwin"]) and "decisions" in m["sage"] and m["profile"] == "explore"
     assert ctx.bus.dropped == 0                                                  # no agent sent a malformed message
+
+
+def test_scan_stage_never_shows_a_negative_pass_count(tmp_path):
+    ctx = _run(tmp_path, "explore")
+    ctx.funnel["checked"] = 2
+    ctx.funnel["rejected_inactive"] = 5            # what the live runner's pre-filter used to produce
+    stages = ctx.agents["J.A.R.V.I.S"].snapshot(light=True)["pipeline"]["stages"]
+    scan = stages[0]
+    assert scan["pass"] >= 0 and scan["pass"] <= scan["in"]

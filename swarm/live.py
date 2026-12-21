@@ -160,10 +160,12 @@ class LiveEngine:
             tok.meta["trades_by_T"] = int(tx)
             if sn.get("dex") not in (None, "pump-fun"):
                 self.prepped.add((tok.mint, T))
+                ctx.funnel["checked"] += 1                 # looked at, so the scan stage counts it in and then out
                 ctx.funnel["rejected_already_graduated"] += 1
                 continue
             if tx < pol["min_trades"]:
                 self.prepped.add((tok.mint, T))
+                ctx.funnel["checked"] += 1
                 ctx.funnel["rejected_inactive"] += 1
                 continue
             eligible.append((tok, T))
