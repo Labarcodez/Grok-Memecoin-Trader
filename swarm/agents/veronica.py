@@ -221,7 +221,6 @@ class Veronica(Agent):
         rec = self.ctx.records.get(case, {})
         rec["challenge"] = {k: v for k, v in ch.items() if k not in ("case", "mint")}
         stance, mult = ch["stance"], float(ch["size_mult"])
-        mind = self.ctx.agents.get("D.A.R.W.I.N")
         # Advisor reputation cannot silently convert an issued red-team veto into approval.
         # Hard safety and red-team vetoes remain independent of the reward ledger.
         self.ctx.funnel["st_redteam_in"] += 1
