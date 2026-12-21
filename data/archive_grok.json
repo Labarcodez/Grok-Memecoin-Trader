@@ -1,0 +1,58 @@
+{
+ "retired": true,
+ "status": "RETIRED. The Grok bots are no longer trading. Everything below was reported by the bots themselves and was never independently verified.",
+ "reported_as_of": "about 1:15 PM CT, 20 Dec 2026",
+ "policy": "v0.4.5",
+ "bots": [
+  "F.R.I.D.A.Y",
+  "A.P.O.L.L.O",
+  "V.E.R.O.N.I.C.A",
+  "M.E.R.C.U.R.Y",
+  "H.O.M.E.R",
+  "J.A.R.V.I.S",
+  "K.A.R.E.N"
+ ],
+ "reported": {
+  "start_equity_usd": 200.0,
+  "equity_usd": 210.03,
+  "realized_usd": 8.24,
+  "unrealized_usd": 1.79,
+  "total_pnl_usd": 10.03,
+  "total_pnl_pct": 5.0,
+  "closed": {
+   "wins": 2,
+   "losses": 1
+  }
+ },
+ "closed_trades": [
+  {
+   "symbol": "TIGRE-SOL",
+   "id": "AP-003",
+   "result": "TP1",
+   "pnl_usd": 7.33
+  },
+  {
+   "symbol": "CLARUS-SOL",
+   "id": "AP-004",
+   "result": "Stop",
+   "pnl_usd": -3.57
+  },
+  {
+   "symbol": "NEURA-SOL",
+   "id": "AP-006",
+   "result": "TP1",
+   "pnl_usd": 4.48
+  }
+ ],
+ "open_positions": [
+  "SANTAMOUSE-SOL AP-002",
+  "ELSE-SOL AP-005",
+  "DREAM-SOL AP-007",
+  "INSTAR-SOL AP-008"
+ ],
+ "caveats": [
+  "Three closed trades is far too few to say anything about skill.",
+  "The numbers came from the bots' own reports; no fill, price or order record was available to check them.",
+  "The old dashboard's balance, positions, candles and 'SOLD +$X' banners were generated with Math.random(); they were never real data (see legacy/index_v1.html)."
+ ]
+}

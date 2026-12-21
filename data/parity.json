@@ -1,0 +1,17 @@
+{
+ "offline_rows": 20459,
+ "swarm_closed": 20459,
+ "matched": 20459,
+ "only_offline": 0,
+ "only_swarm": 0,
+ "exit_reason_identical_frac": 1.0,
+ "mean_ret_offline": -0.07901,
+ "mean_ret_swarm": -0.07779,
+ "within_0.2pp": 0.8665,
+ "within_0.5pp": 0.9409,
+ "max_abs_diff": 0.1115,
+ "n_exit_reason_mismatch": 0,
+ "what": "Full 41,042-token test block replayed through the live agent code (parity policy: no gate, no limits) and compared trade-by-trade with the offline simulator in the ML repo.",
+ "block": "test split, standard-curve launches with >=5 trades by decision time, decision ages T=120s and T=300s",
+ "note": "Mean return differs by ~0.12pp because the swarm broker's return denominator includes the entry fee and tip."
+}

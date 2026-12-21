@@ -1,0 +1,604 @@
+/* NIGHT SNIPER // SWARM dashboard. Vanilla JS, no dependencies.
+ * Everything on screen comes from data/state.json (written by the J.A.R.V.I.S agent) - nothing is generated in the browser.
+ * Token names and symbols are untrusted text from the chain: they are only ever inserted with textContent. */
+(function () {
+'use strict';
+const ISLOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.protocol === 'file:';
+const REMOTE_STATE = 'https://raw.githubusercontent.com/Labarcodez/Grok-Memecoin-Trader/data/state.json';   // written by the swarm-live workflow
+const CFG = Object.assign({
+  live: ISLOCAL ? ['data/state.json', REMOTE_STATE] : [REMOTE_STATE, 'data/state.json'],     // on your own machine your own run wins
+  replay: 'data/replay/', pollMs: 6000, staleS: 1800,
+}, window.SWARM_CONFIG || {});
+const SUPPLY = 1e9;
+const KIND_HUE = { ml: 34, rules: 210, llm: 270, hybrid: 172 };
+
+// ---------------------------------------------------------------- helpers
+function h(tag, attrs) {
+  const el = document.createElement(tag);
+  if (attrs) for (const k in attrs) {
+    const v = attrs[k];
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k === 'style') el.setAttribute('style', v);
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (let i = 2; i < arguments.length; i++) add(el, arguments[i]);
+  return el;
+}
+function add(el, c) {
+  if (c == null || c === false) return;
+  if (Array.isArray(c)) c.forEach(x => add(el, x));
+  else el.appendChild(c.nodeType ? c : document.createTextNode(String(c)));
+}
+const svgNS = 'http://www.w3.org/2000/svg';
+function s(tag, attrs) {
+  const el = document.createElementNS(svgNS, tag);
+  for (const k in attrs || {}) el.setAttribute(k, attrs[k]);
+  for (let i = 2; i < arguments.length; i++) add(el, arguments[i]);
+  return el;
+}
+const num = (x) => (x == null || !isFinite(x)) ? null : +x;
+const F = {
+  usd(x, d = 2) { x = num(x); return x == null ? '–' : (x < 0 ? '-$' : '$') + Math.abs(x).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); },
+  sgn(x, d = 2) { x = num(x); return x == null ? '–' : (x >= 0 ? '+' : '-') + '$' + Math.abs(x).toFixed(d); },
+  pct(x, d = 1) { x = num(x); return x == null ? '–' : (x >= 0 ? '+' : '') + (x * 100).toFixed(d) + '%'; },
+  pct0(x, d = 1) { x = num(x); return x == null ? '–' : (x * 100).toFixed(d) + '%'; },
+  k(x) { x = num(x); if (x == null) return '–'; const a = Math.abs(x); return a >= 1e9 ? (x / 1e9).toFixed(2) + 'B' : a >= 1e6 ? (x / 1e6).toFixed(2) + 'M' : a >= 1e3 ? (x / 1e3).toFixed(1) + 'K' : x.toFixed(0); },
+  n(x) { x = num(x); return x == null ? '–' : x.toLocaleString('en-US'); },
+  dur(sec) { sec = num(sec); if (sec == null) return '–'; if (sec < 90) return Math.round(sec) + 's'; if (sec < 5400) return Math.round(sec / 60) + 'm'; return (sec / 3600).toFixed(1) + 'h'; },
+  clock(t) { t = num(t); return t == null ? '–' : new Date(t * 1000).toISOString().slice(5, 19).replace('T', ' ') + ' UTC'; },
+  hms(t) { t = num(t); return t == null ? '' : new Date(t * 1000).toISOString().slice(11, 19); },
+  short(m) { return m ? m.slice(0, 4) + '…' + m.slice(-4) : ''; },
+  sig(x, d = 3) { x = num(x); return x == null ? '–' : x.toPrecision(d); },
+};
+function hue(str) { let a = 7; for (let i = 0; i < (str || '').length; i++) a = (a * 31 + str.charCodeAt(i)) >>> 0; return a % 360; }
+function avatar(sym, mint, cls) {
+  const hh = hue(mint || sym);
+  return h('div', { class: 'av ' + (cls || ''), style: `background:linear-gradient(145deg,hsl(${hh} 85% 62%),hsl(${(hh + 40) % 360} 80% 48%))`, text: (sym || '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?' });
+}
+function jget(url) { return fetch(url, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(url + ' -> HTTP ' + r.status); return r.json(); }); }
+
+// ---------------------------------------------------------------- state
+const S = {
+  src: 'live', state: null, frames: null, fi: -1, playing: false, tab: 'desk', trendWin: '1H', botTab: 'tx',
+  hideKinds: new Set(['outcome', 'heartbeat']), onlyAgents: new Set(), q: '', rightPane: 'feed', selCase: null, openMsgs: new Set(),
+  parity: null, archive: null, agentNames: [], error: null, lastLoad: 0, tradeSel: null,
+};
+const TABS = [['desk', 'Desk'], ['bus', 'Agent bus'], ['trades', 'Trades'], ['agents', 'Agents'], ['evidence', 'Evidence'], ['learning', 'Learning'], ['archive', 'Grok archive']];
+
+async function load(initial) {
+  const want = new URLSearchParams(location.search).get('src');
+  try {
+    let st = null, base = null;
+    if (want !== 'replay') {
+      for (const u of CFG.live) { try { const d = await jget(u); if (d && d.meta && d.meta.mode === 'live') { st = d; base = u; break; } } catch (e) { /* try next */ } }
+    }
+    if (st) {
+      S.src = 'live';
+      const age = Date.now() / 1000 - st.meta.generated_at;
+      S.stale = age > CFG.staleS ? age : 0;
+    } else {
+      S.src = 'replay'; S.stale = 0;
+      st = await jget(CFG.replay + 'state.json');
+      if (!S.frames) { try { const f = await jget(CFG.replay + 'frames.json'); S.frames = f.frames || []; if (S.fi < 0 && S.frames.length) S.fi = busiestFrame(S.frames); } catch (e) { S.frames = []; } }
+    }
+    S.state = st;
+    S.agentNames = ((st.network || {}).nodes || []).map(n => n.name);
+    if (initial) {
+      try { S.parity = await jget('data/parity.json'); } catch (e) { /* optional */ }
+      try { S.archive = await jget('data/archive_grok.json'); } catch (e) { /* optional */ }
+    }
+    S.error = null; S.lastLoad = Date.now();
+  } catch (e) { S.error = String(e.message || e); }
+  render();
+}
+
+function busiestFrame(fr) {              // open the replay on the frame with the most going on (positions weigh most)
+  let best = fr.length - 1, bs = -1;
+  fr.forEach((f, i) => { const c = f.columns || {}; const sc = (c.new_deploys || []).length + (c.near_migration || []).length + (c.new_pairs || []).length + 20 * (f.positions || []).length; if (sc >= bs) { bs = sc; best = i; } });
+  return best;
+}
+// the snapshot the Desk tab draws: a replay frame while scrubbing, else the latest full state
+function desk() {
+  if (S.src === 'replay' && S.frames && S.frames.length && S.fi >= 0) return S.frames[Math.min(S.fi, S.frames.length - 1)];
+  return S.state;
+}
+const sol = () => (S.state && S.state.meta.sol_usd_assumed) || 60;
+
+// ---------------------------------------------------------------- shell
+function render() {
+  const app = document.getElementById('app');
+  const ae = document.activeElement, keepFocus = ae && ae.id === 'q' ? ae.selectionStart : null;
+  const keep = { y: window.scrollY, feed: (document.querySelector('.feed') || {}).scrollTop, thr: (document.querySelector('.thread') || {}).scrollTop };
+  app.textContent = '';
+  if (!S.state) { app.appendChild(h('div', { class: 'err', text: 'Could not load the swarm state. ' + (S.error || '') + ' Looked for ' + CFG.live.join(', ') + ' and ' + CFG.replay + 'state.json. Run `python -m swarm.cli replay` to create a replay, or `python -m swarm.cli run` for a live paper run.' })); return; }
+  const d = S.tab === 'desk' ? desk() : S.state;
+  app.appendChild(header(d));
+  app.appendChild(strip(d));
+  app.appendChild(tabBar());
+  const body = h('div', { id: 'body' });
+  app.appendChild(body);
+  ({ desk: tabDesk, bus: tabBus, trades: tabTrades, agents: tabAgents, evidence: tabEvidence, learning: tabLearning, archive: tabArchive }[S.tab] || tabDesk)(body, d);
+  if (S.src === 'replay' && S.frames && S.frames.length && S.tab === 'desk') app.appendChild(replayBar());
+  requestAnimationFrame(() => {
+    window.scrollTo(0, keep.y);
+    const f = document.querySelector('.feed'); if (f && keep.feed != null) f.scrollTop = keep.feed;
+    const t = document.querySelector('.thread'); if (t && keep.thr != null) t.scrollTop = keep.thr;
+    drawCharts();
+    if (keepFocus != null) { const q = document.getElementById('q'); if (q) { q.focus(); q.setSelectionRange(keepFocus, keepFocus); } }
+  });
+}
+
+function header(d) {
+  const m = d.meta, b = d.balance, e = d.edge || {};
+  const up = (b.pnl_usd || 0) >= 0;
+  const live = S.src === 'live';
+  return h('div', { class: 'top' },
+    h('div', null,
+      h('div', { class: 'brand' }, h('div', { class: 'logo', text: 'NS' }),
+        h('div', null, h('div', { class: 'title' }, 'NIGHT SNIPER ', h('b', { text: '// SWARM' })),
+          h('div', { class: 'sub', text: (live ? 'live feed · ' : 'historical replay · ') + 'pump.fun launches · trenches → checks → buy → sell · every message logged' }))),
+      h('div', { class: 'chips' },
+        h('span', { class: 'chip hot', text: 'PAPER ONLY' }),
+        h('span', { class: 'chip', text: live ? 'LIVE · pump.fun curve' : (m.label || 'REPLAY · historical') }),
+        h('span', { class: 'chip', text: 'policy ' + m.policy_version }),
+        h('span', { class: 'chip', text: 'SOL assumed $' + (+m.sol_usd_assumed).toFixed(0) }),
+        m.flags && m.flags.halted ? h('span', { class: 'chip bad', text: 'HALTED · ' + m.flags.halt_reason }) : null,
+        m.flags && m.flags.benched ? h('span', { class: 'chip bad', text: 'BENCHED by edge monitor' }) : null,
+        S.stale ? h('span', { class: 'chip warn', text: 'STALE · last update ' + F.dur(S.stale) + ' ago' }) : null,
+        h('span', { class: 'chip ' + ({ negative: 'bad', positive: 'good' }[e.status] || 'warn'), text: 'edge: ' + (e.status || 'collecting') }),
+        h('span', { class: 'chip', style: 'cursor:pointer', onclick: () => { const u = new URL(location.href); u.searchParams.set('src', live ? 'replay' : 'live'); location.href = u; }, text: live ? 'view replay →' : 'view live →' }))),
+    h('div', { class: 'bal' }, h('div', { class: 'lbl', text: 'PAPER BALANCE' }),
+      h('div', { class: 'big ' + (up ? 'up' : 'dn'), text: F.usd(b.equity_usd) }),
+      h('div', { class: 'meta', text: `${(b.multiple || 0).toFixed(2)}× from ${F.usd(b.start_usd, 0)} · ${b.n_trades} trades · ${b.wins}W/${b.losses}L · ${F.sgn(b.pnl_usd)}` })));
+}
+
+function strip(d) {
+  const e = d.edge || {}, neg = e.status === 'negative' || (e.ci_hi != null && e.ci_hi < 0);
+  const txt = [h('b', { text: 'Paper money only. ' }), 'No wallet, no keys, no real orders. ',
+    (e.n_trades ? `Edge monitor on ${e.n_trades} closed trades: mean ${F.pct(e.mean_ret)} per trade, 95% CI [${F.pct(e.ci_lo)}, ${F.pct(e.ci_hi)}]. ` : 'Edge monitor is collecting its first trades. '),
+    e.live_ready ? '' : 'NOT ready for real money: it needs ≥300 trades with the whole interval above zero, and paper fills ignore MEV, failed transactions and queue position.'];
+  return h('div', { class: 'strip' + (neg ? ' neg' : '') }, txt);
+}
+
+function tabBar() {
+  const st = S.state;
+  const cnt = { bus: allMessages(st).length, trades: (st.trades || []).length, agents: ((st.network || {}).nodes || []).length };
+  return h('div', { class: 'tabs' }, TABS.map(([k, l]) => h('button', { class: 'tab' + (S.tab === k ? ' on' : ''), onclick: () => { S.tab = k; render(); } }, l, cnt[k] ? h('span', { class: 'n', text: cnt[k] }) : null)));
+}
+
+function panel(title, sub, body, extra) {
+  return h('div', { class: 'panel' + (extra && extra.cls ? ' ' + extra.cls : ''), style: extra && extra.style },
+    h('div', { class: 'ph' }, h('div', { class: 'pt' }, extra && extra.live != null ? h('span', { class: 'live' + (extra.live ? '' : ' off') }) : null, title), sub ? h('div', { class: 'ps', text: sub }) : null), body);
+}
+
+// ---------------------------------------------------------------- DESK
+const STAGE_OF_KIND = { candidate: 0, safety: 1, scores: 2, anomaly: 3, narrative: 3, proposal: 4, challenge: 5, decision: 5, order: 6, fill: 6, exit_signal: 7 };
+function tabDesk(body, d) {
+  const live = S.src === 'live';
+  body.appendChild(pipeline(d));
+  body.appendChild(h('div', { style: 'height:12px' }));
+  const cols = d.columns || {};
+  body.appendChild(h('div', { class: 'grid deskgrid' },
+    panel('New deploys', 'every launch the scanner sees', cardList(cols.new_deploys, 'No launches in memory yet.'), { live }),
+    panel('Close to migration', 'bonding curve ≥ 55% filled', cardList(cols.near_migration, 'Nothing near migration right now.'), { live }),
+    panel('New pairs · sniping', 'latest decisions by the swarm', cardList(cols.new_pairs, 'No decisions yet.'), { live }),
+    h('div', { class: 'rightcol', style: 'display:flex;flex-direction:column;gap:12px;min-width:0' }, chartPanel(d), bannerPanel(d))));
+  body.appendChild(h('div', { style: 'height:12px' }));
+  body.appendChild(h('div', { class: 'grid g2' }, trendingPanel(d), bottomPanel(d)));
+}
+
+function pipeline(d) {
+  const p = d.pipeline || { stages: [] };
+  // where is the most recent deliberation right now? taken from the real message log, not invented
+  let cur = -1, curTok = null;
+  const tail = (S.state.bus_tail || []);
+  if (S.src === 'live' || d === S.state) {
+    const sym = {};                                                       // case -> symbol, from the candidate announcements (their text starts with the symbol)
+    tail.forEach(l => { if (l.kind === 'candidate' && l.case) sym[l.case] = (l.text || '').split(' ')[0]; });
+    for (let i = tail.length - 1; i >= 0 && cur < 0; i--) { const l = tail[i]; if (l.case && STAGE_OF_KIND[l.kind] != null) { cur = STAGE_OF_KIND[l.kind]; curTok = sym[l.case] || (l.text || '').split(':')[0]; } }
+  }
+  return panel('Sniper pipeline', 'each stage is one agent; counts are real decisions since the run began', h('div', null,
+    h('div', { class: 'pstat' }, h('span', { title: 'every new pair is looked at twice: 2 and 5 minutes after launch' }, h('b', { text: F.n(p.checked) }), 'decision points checked'), h('span', null, h('b', { class: 'up', text: F.n(p.sniped) }), 'sniped (paper)'),
+      h('span', null, h('b', { class: 'dn', text: F.n(p.rejected) }), 'rejected'), h('span', null, h('b', { text: F.n(p.new_pairs) }), 'new pairs seen (×2 ages)'),
+      p.missed_window ? h('span', { title: 'live only: the free API budget could not fetch these in time' }, h('b', { class: 'amb', text: F.n(p.missed_window) }), 'missed window') : null),
+    h('div', { class: 'pipe' }, p.stages.map((st, i) => h('div', { class: 'stage' + (i === cur ? ' cur' : '') },
+      i === cur && curTok ? h('div', { class: 'tok', text: curTok }) : null,
+      h('div', { class: 'sl', text: st.label }), h('div', { class: 'sa', text: st.agent }),
+      h('div', { class: 'sn' }, F.n(st.pass), h('small', { text: ' / ' + F.n(st.in) })),
+      h('div', { class: 'bar' }, h('i', { style: `width:${st.in ? Math.max(1, 100 * st.pass / st.in) : 0}%` })))))), { live: S.src === 'live' });
+}
+
+function tokCard(c) {
+  if (!c) return null;
+  const clickCase = c.case || null;
+  return h('div', { class: 'tc', onclick: () => { if (clickCase) openCase(clickCase); } },
+    avatar(c.symbol, c.mint),
+    h('div', { style: 'min-width:0' },
+      h('div', { class: 's' }, h('span', { class: 'sym', text: c.symbol || F.short(c.mint) }), c.status ? h('span', { class: 'badge ' + c.status, text: c.status }) : null, c.T ? h('span', { class: 'dim mono', style: 'font-size:10px', text: 'T' + c.T }) : null),
+      h('div', { class: 'nm', text: c.name || '' }),
+      h('div', { class: 'm' }, h('span', null, 'MC ', h('b', { text: c.mcap_usd != null ? '$' + F.k(c.mcap_usd) : '–' })), h('span', null, 'VOL ', h('b', { text: c.vol_usd != null ? '$' + F.k(c.vol_usd) : '–' })),
+        h('span', null, 'TX ', h('b', { text: c.tx != null ? F.n(c.tx) : '–' })), c.p_grad != null ? h('span', null, 'P(GRAD) ', h('b', { class: 'amb', text: (c.p_grad * 100).toFixed(1) + '%' })) : null),
+      c.why ? h('div', { class: 'dim', style: 'font-size:10.5px;margin-top:3px;font-family:var(--mono)', text: (c.fail ? c.fail + ': ' : '') + c.why }) : null,
+      c.curve != null ? h('div', { class: 'curvebar' }, h('i', { style: `width:${Math.min(100, c.curve)}%` })) : null),
+    h('div', { class: 'r' }, h('div', { text: c.age_s != null ? F.dur(c.age_s) : '' }), c.curve != null ? h('div', { text: c.curve.toFixed(0) + '%' }) : null));
+}
+function cardList(list, emptyMsg) {
+  const cards = (list || []).map(tokCard).filter(Boolean);
+  return h('div', { class: 'cards' }, cards.length ? cards : h('div', { class: 'empty', text: emptyMsg }));
+}
+
+function chartPanel(d) {
+  const f = d.focus, pos = (d.positions || [])[0];
+  const head = h('div', { class: 'chead' });
+  let body;
+  if (!f) {
+    body = h('div', { class: 'empty', text: 'No position yet. The chart shows the swarm\'s latest paper trade once it has one.' });
+  } else {
+    const holding = f.holding && pos;
+    add(head, [h('div', { style: 'display:flex;gap:8px;align-items:center' }, avatar(f.symbol, f.mint), h('div', null, h('div', { class: 'sym', text: (f.symbol || '?') + ' / SOL · 1m' }), h('div', { class: 'ps', text: 'mcap in USD at assumed SOL price · ' + F.short(f.mint) }))),
+      h('div', { style: 'text-align:right' }, holding ? h('span', { class: 'badge HOLDING', text: 'HOLDING' }) : h('span', { class: 'badge', text: 'LAST TRADE' }))]);
+    const cv = h('canvas', { id: 'cv-focus', height: '250', 'data-kind': 'candles' });
+    body = h('div', null, cv, ticket(f, pos), exitRules());
+  }
+  return panel('Chart & ticket', 'candles are 1-minute bars from the feed; markers are the paper fills', h('div', null, head, body));
+}
+
+function ticket(f, pos) {
+  if (!pos || !f.holding) {
+    const last = (S.state.trades || []).find(t => t.case === f.case) || (S.state.trades || [])[0];
+    if (!last) return h('div', { class: 'ticket' }, h('div', { class: 'mut', text: 'No open position.' }));
+    return h('div', { class: 'ticket' }, h('div', { class: 'row' }, h('span', { text: 'Closed' }), h('b', { class: last.pnl_usd >= 0 ? 'up' : 'dn', text: F.sgn(last.pnl_usd) + ' (' + F.pct(last.ret) + ')' })),
+      h('div', { class: 'row' }, h('span', { text: 'Exit reason' }), h('b', { text: last.reason })), h('div', { class: 'row' }, h('span', { text: 'Held' }), h('b', { text: F.dur(last.hold_s) })));
+  }
+  const up = (pos.pnl_pct || 0) >= 0;
+  return h('div', { class: 'ticket' },
+    h('div', { class: 'row' }, h('span', { text: 'AUTO · paper market order' }), h('span', { class: 'dim', text: 'no MEV, no failed txs modelled' })),
+    h('div', { class: 'pnlbig ' + (up ? 'up' : 'dn'), text: F.pct(pos.pnl_pct, 2) }),
+    h('div', { class: 'row' }, h('span', { text: 'Entry MC → now' }), h('b', { text: '$' + F.k(pos.entry_mcap_usd) + ' → $' + F.k(pos.mcap_usd) })),
+    h('div', { class: 'row' }, h('span', { text: 'Value / cost' }), h('b', { text: F.usd(pos.value_usd) + ' / ' + F.usd(pos.cost_usd) })),
+    h('div', { class: 'row' }, h('span', { text: 'PnL' }), h('b', { class: up ? 'up' : 'dn', text: F.sgn(pos.pnl_usd) })),
+    h('div', { class: 'row' }, h('span', { text: 'Held / curve' }), h('b', { text: F.dur(pos.hold_s) + ' / ' + (pos.curve != null ? pos.curve.toFixed(0) + '%' : '–') })),
+    h('div', { class: 'row' }, h('span', { text: 'Stop price' }), h('b', { class: 'mono', text: pos.stop_price != null ? pos.stop_price.toExponential(3) : '–' })));
+}
+function exitRules() {
+  const r = ((S.state.model_lab || {}).exit_rule) || null;
+  if (!r) return null;
+  return h('div', { class: 'rules' }, h('div', null, 'curve exit ≥ ', h('b', { text: r.curve_exit_pct + '%' })), h('div', null, 'trailing stop ', h('b', { text: (r.trail_pullback * 100).toFixed(0) + '% from peak' })),
+    h('div', null, 'hard stop ', h('b', { text: (r.hard_stop * 100).toFixed(0) + '% below entry' })), h('div', null, 'time stop ', h('b', { text: r.max_hold_min + ' min' })));
+}
+
+function bannerPanel(d) {
+  const b = (d.banners || []).slice(0, 5);
+  return panel('Results', 'latest closed paper trades', b.length ? h('div', null, b.map(x => h('div', { class: 'banner ' + x.kind }, h('span', { text: (x.kind === 'SOLD' ? 'SOLD ' : 'STOPPED ') + x.symbol }), h('span', { text: F.sgn(x.pnl_usd) + ' · ' + F.pct(x.ret) + ' · ' + x.reason })))) : h('div', { class: 'empty', text: 'No closed trades yet.' }));
+}
+
+function trendingPanel(d) {
+  const tr = d.trending || (S.state.trending) || {};
+  const win = ['5M', '1H', '4H', '12H'];
+  const rows = (tr[S.trendWin] || []);
+  return panel('Trending', 'ranked by volume in the window; trade counts show – when the feed has none', h('div', null,
+    h('div', { class: 'seg', style: 'margin-bottom:8px' }, win.map(w => h('button', { class: S.trendWin === w ? 'on' : '', onclick: () => { S.trendWin = w; render(); }, text: w }))),
+    h('div', { class: 'scroll', style: 'max-height:300px' }, h('table', { class: 'tbl' },
+      h('thead', null, h('tr', null, ['TOKEN', 'MC', 'VOL', 'TX', 'CHG', 'CURVE'].map((x, i) => h('th', { class: i ? 'num' : '', text: x })))),
+      h('tbody', null, rows.length ? rows.map(r => h('tr', null, h('td', { text: r.symbol }), h('td', { class: 'num', text: r.mcap_usd != null ? '$' + F.k(r.mcap_usd) : '–' }), h('td', { class: 'num', text: '$' + F.k(r.vol_usd) }),
+        h('td', { class: 'num', text: r.tx != null ? F.n(r.tx) : '–' }), h('td', { class: 'num ' + (r.chg >= 0 ? 'up' : 'dn'), text: r.chg != null ? F.pct(r.chg) : '–' }), h('td', { class: 'num', text: r.curve != null ? r.curve.toFixed(0) + '%' : '–' }))) : h('tr', null, h('td', { colspan: 6, class: 'empty', text: 'No bars in this window.' })))))));
+}
+
+function bottomPanel(d) {
+  const st = S.state;
+  const tabs = [['tx', 'Transactions'], ['pos', 'My positions'], ['lau', 'Serial launchers']];
+  let body;
+  if (S.botTab === 'tx') {
+    const tx = d.transactions || st.transactions || [];
+    body = h('div', { class: 'scroll', style: 'max-height:300px' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['TIME', 'SIDE', 'TOKEN', 'USD', 'FEE', 'TIP', 'IMPACT', 'WHY'].map((x, i) => h('th', { class: i > 2 && i < 7 ? 'num' : '', text: x })))),
+      h('tbody', null, tx.length ? tx.map(t => h('tr', { class: 'click', onclick: () => openCase(t.case) }, h('td', { text: F.hms(t.t) }), h('td', { class: t.side === 'buy' ? 'up' : 'dn', text: t.side.toUpperCase() }), h('td', { text: t.symbol }),
+        h('td', { class: 'num', text: F.usd(t.usd) }), h('td', { class: 'num', text: F.usd(t.fee_usd) }), h('td', { class: 'num', text: F.usd(t.tip_usd) }), h('td', { class: 'num', text: (t.impact_bps || 0).toFixed(0) + 'bp' }), h('td', { text: t.reason }))) : h('tr', null, h('td', { colspan: 8, class: 'empty', text: 'No fills yet.' })))));
+  } else if (S.botTab === 'pos') {
+    const ps = d.positions || [];
+    body = h('div', { class: 'cards' }, ps.length ? ps.map(p => h('div', { class: 'tc', onclick: () => openCase(p.case) }, avatar(p.symbol, p.mint),
+      h('div', null, h('div', { class: 's' }, h('span', { class: 'sym', text: p.symbol }), h('span', { class: 'badge HOLDING', text: 'HOLDING' })), h('div', { class: 'm' }, h('span', null, 'entry $', h('b', { text: F.k(p.entry_mcap_usd) })), h('span', null, 'now $', h('b', { text: F.k(p.mcap_usd) })), h('span', null, F.dur(p.hold_s)))),
+      h('div', { class: 'r' }, h('div', { class: (p.pnl_pct >= 0 ? 'up' : 'dn'), text: F.pct(p.pnl_pct) }), h('div', { text: F.sgn(p.pnl_usd) })))) : h('div', { class: 'empty', text: 'No open positions.' }));
+  } else {
+    const la = d.launchers || st.launchers || [];
+    body = h('div', { class: 'scroll', style: 'max-height:300px' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['CREATOR', 'LAUNCHES (12H)', 'PAST TOKENS', 'PAST RUGS'].map((x, i) => h('th', { class: i ? 'num' : '', text: x })))),
+      h('tbody', null, la.length ? la.map(c => h('tr', null, h('td', { text: c.creator }), h('td', { class: 'num', text: F.n(c.launches_12h) }), h('td', { class: 'num', text: c.past_tokens != null ? F.n(c.past_tokens) : '–' }), h('td', { class: 'num ' + (c.past_rugs > 0 ? 'dn' : ''), text: c.past_rugs != null ? F.n(c.past_rugs) : '–' }))) : h('tr', null, h('td', { colspan: 4, class: 'empty', text: 'No creator data yet.' })))));
+  }
+  return panel('Activity', 'fees, tips and price impact are charged on every paper fill', h('div', null, h('div', { class: 'seg', style: 'margin-bottom:8px' }, tabs.map(([k, l]) => h('button', { class: S.botTab === k ? 'on' : '', onclick: () => { S.botTab = k; render(); }, text: l }))), body));
+}
+
+function replayBar() {
+  const fr = S.frames, i = Math.min(S.fi, fr.length - 1);
+  const f = fr[i];
+  return h('div', { class: 'rbar' },
+    h('button', { onclick: () => { S.playing = !S.playing; tickPlay(); render(); }, text: S.playing ? '❚❚ pause' : '▶ play' }),
+    h('input', { type: 'range', min: 0, max: fr.length - 1, value: i, onchange: (e) => { S.fi = +e.target.value; S.playing = false; render(); } }),
+    h('div', { class: 'tl', text: 'REPLAY · ' + F.clock(f.meta.sim_time) + ' · frame ' + (i + 1) + '/' + fr.length + ' · historical data, not live' }));
+}
+function tickPlay() {
+  clearTimeout(S._pt);
+  if (!S.playing) return;
+  S._pt = setTimeout(() => { if (S.fi >= S.frames.length - 1) { S.playing = false; render(); return; } S.fi++; render(); tickPlay(); }, 700);
+}
+
+// ---------------------------------------------------------------- canvases
+function drawCharts() {
+  const cv = document.getElementById('cv-focus');
+  if (cv) { const d = desk(); if (d.focus) drawCandles(cv, d.focus); }
+  document.querySelectorAll('canvas[data-eq]').forEach(c => drawEquity(c, JSON.parse(c.getAttribute('data-eq')), +c.getAttribute('data-base')));
+  document.querySelectorAll('canvas[data-path]').forEach(c => { const p = (S.state.paths || []).find(x => x.case === c.getAttribute('data-path')); if (p) drawCandles(c, p); });
+}
+function fitCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth || 400, hgt = +cv.getAttribute('height') || 240;
+  cv.width = w * dpr; cv.height = hgt * dpr; cv.style.height = hgt + 'px';
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); return { g, w, h: hgt };
+}
+function drawCandles(cv, f) {
+  const { g, w, h: H } = fitCanvas(cv);
+  g.clearRect(0, 0, w, H);
+  const cs = f.candles || [];
+  if (!cs.length) { g.fillStyle = '#6f6154'; g.font = '12px monospace'; g.fillText('no candles yet', 12, 24); return; }
+  const k = SUPPLY * sol(), padR = 62, padB = 18, padT = 8, vh = 0.2 * (H - padB - padT), ph = H - padB - padT - vh - 6, pw = w - padR - 6;
+  const lo = Math.min(...cs.map(c => c[3])) * k, hi = Math.max(...cs.map(c => c[2])) * k, span = (hi - lo) || hi * 0.1 || 1;
+  const y = (v) => padT + ph * (1 - (v * k - lo) / span);
+  const n = cs.length, step = pw / Math.max(n, 30), bw = Math.max(2, step * 0.62);
+  const x = (i) => 4 + i * step + step / 2;
+  g.strokeStyle = '#2b2019'; g.fillStyle = '#6f6154'; g.font = '10px monospace'; g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { const v = lo + span * i / 4, yy = padT + ph * (1 - i / 4); g.beginPath(); g.moveTo(0, yy); g.lineTo(w - padR, yy); g.stroke(); g.fillText('$' + F.k(v), w - padR + 4, yy + 3); }
+  const vmax = Math.max(...cs.map(c => c[5] || 0)) || 1;
+  cs.forEach((c, i) => {
+    const up = c[4] >= c[1], col = up ? '#35d68a' : '#ff5b5b';
+    g.strokeStyle = col; g.fillStyle = col;
+    g.beginPath(); g.moveTo(x(i), y(c[2])); g.lineTo(x(i), y(c[3])); g.stroke();
+    const t = y(Math.max(c[1], c[4])), b = y(Math.min(c[1], c[4])); g.fillRect(x(i) - bw / 2, t, bw, Math.max(1, b - t));
+    g.globalAlpha = .35; const vhh = vh * (c[5] || 0) / vmax; g.fillRect(x(i) - bw / 2, H - padB - vhh, bw, vhh); g.globalAlpha = 1;
+  });
+  // 5-bar moving average of the close
+  g.strokeStyle = '#ffa21f'; g.lineWidth = 1.4; g.beginPath();
+  cs.forEach((c, i) => { const a = cs.slice(Math.max(0, i - 4), i + 1); const m = a.reduce((s, q) => s + q[4], 0) / a.length; i ? g.lineTo(x(i), y(m)) : g.moveTo(x(i), y(m)); }); g.stroke(); g.lineWidth = 1;
+  if (f.entry_price) { const yy = y(f.entry_price); g.setLineDash([5, 4]); g.strokeStyle = '#ffd27a'; g.beginPath(); g.moveTo(0, yy); g.lineTo(w - padR, yy); g.stroke(); g.setLineDash([]); g.fillStyle = '#ffd27a'; g.fillText('ENTRY', w - padR + 4, yy - 3); }
+  const t0 = cs[0][0];
+  (f.markers || []).forEach(m => {
+    const i = Math.max(0, Math.min(n - 1, Math.floor((m.t - t0) / 60))), buy = m.side === 'buy', xx = x(i), yy = y(m.price);
+    g.fillStyle = buy ? '#35d68a' : '#ff5b5b'; g.strokeStyle = '#0a0705'; g.beginPath();
+    if (buy) { g.moveTo(xx, yy - 3); g.lineTo(xx - 6, yy + 9); g.lineTo(xx + 6, yy + 9); } else { g.moveTo(xx, yy + 3); g.lineTo(xx - 6, yy - 9); g.lineTo(xx + 6, yy - 9); }
+    g.closePath(); g.fill(); g.stroke(); g.fillStyle = '#f3e9dc'; g.fillText(buy ? 'BUY' : 'SELL', xx - 11, buy ? yy + 21 : yy - 13);
+  });
+  g.fillStyle = '#6f6154'; g.fillText('age ' + Math.round((cs[n - 1][0] - t0) / 60) + 'm', 4, H - 4);
+}
+function drawEquity(cv, pts, base) {
+  const { g, w, h: H } = fitCanvas(cv); g.clearRect(0, 0, w, H);
+  if (!pts || pts.length < 2) { g.fillStyle = '#6f6154'; g.font = '12px monospace'; g.fillText('equity curve appears after the first trades', 12, 24); return; }
+  const ys = pts.map(p => p[1]).concat([base]), lo = Math.min(...ys) * 0.995, hi = Math.max(...ys) * 1.005, t0 = pts[0][0], t1 = pts[pts.length - 1][0] || t0 + 1;
+  const X = (t) => 6 + (w - 70) * (t - t0) / ((t1 - t0) || 1), Y = (v) => 8 + (H - 22) * (1 - (v - lo) / ((hi - lo) || 1));
+  g.strokeStyle = '#3a2b20'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(0, Y(base)); g.lineTo(w - 62, Y(base)); g.stroke(); g.setLineDash([]);
+  g.fillStyle = '#6f6154'; g.font = '10px monospace'; g.fillText(F.usd(base, 0) + ' start', w - 60, Y(base) + 3);
+  g.strokeStyle = pts[pts.length - 1][1] >= base ? '#35d68a' : '#ff5b5b'; g.lineWidth = 2; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))); g.stroke();
+  g.fillStyle = '#f3e9dc'; g.fillText(F.usd(pts[pts.length - 1][1]), w - 60, Y(pts[pts.length - 1][1]) + 3);
+  g.fillStyle = '#6f6154'; g.fillText(F.clock(t0).slice(0, 11), 4, H - 3); g.fillText(F.clock(t1).slice(0, 11), w - 130, H - 3);
+}
+
+// ---------------------------------------------------------------- AGENT BUS
+function agentColor(name) { const nd = ((S.state.network || {}).nodes || []).find(n => n.name === name); const base = nd ? KIND_HUE[nd.kind] : 30; return `hsl(${(base + hue(name) % 40) % 360} 78% 62%)`; }
+function openCase(c) { if (!c) return; S.selCase = c; S.rightPane = 'thread'; S.tab = 'bus'; render(); }
+function tabBus(body) {
+  const st = S.state;
+  body.appendChild(h('div', { class: 'bus' },
+    h('div', { style: 'display:flex;flex-direction:column;gap:12px;min-width:0' }, networkPanel(st), conversationsPanel(st)),
+    busRight(st)));
+}
+function networkPanel(st) {
+  const net = st.network || { nodes: [], edges: [] };
+  const N = net.nodes, W = 420, Hh = 400, cx = W / 2, cy = Hh / 2, R = 150;
+  const pos = {}; N.forEach((n, i) => { const a = -Math.PI / 2 + 2 * Math.PI * i / N.length; pos[n.name] = [cx + R * Math.cos(a), cy + R * Math.sin(a)]; });
+  const maxn = Math.max(1, ...net.edges.map(e => e.n));
+  const svg = s('svg', { viewBox: `0 0 ${W} ${Hh}`, class: 'netsvg' });
+  net.edges.forEach(e => { const a = pos[e.from], b = pos[e.to]; if (!a || !b) return; svg.appendChild(s('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: '#ffa21f', 'stroke-opacity': (0.12 + 0.6 * Math.log1p(e.n) / Math.log1p(maxn)).toFixed(2), 'stroke-width': (0.6 + 3.2 * Math.log1p(e.n) / Math.log1p(maxn)).toFixed(2) }, s('title', {}, `${e.from} → ${e.to}: ${F.n(e.n)} messages`))); });
+  N.forEach(n => { const [x, y] = pos[n.name], on = S.onlyAgents.has(n.name);
+    const g = s('g', { style: 'cursor:pointer' }, s('circle', { cx: x, cy: y, r: 17, fill: agentColor(n.name), stroke: on ? '#fff' : '#0a0705', 'stroke-width': on ? 3 : 2 }),
+      s('text', { x, y: y + 3.5, 'text-anchor': 'middle', 'font-size': 9.5, 'font-weight': 800, fill: '#140a03' }, n.name.slice(0, 1)),
+      s('text', { x, y: y + (y > cy ? 32 : -24), 'text-anchor': 'middle', 'font-size': 9.5, fill: '#f3e9dc' }, n.name),
+      s('title', {}, `${n.name} (${n.kind})\n${n.role}\nreceived ${F.n(n.received)} · sent ${F.n(n.sent)} · errors ${n.errors}`));
+    g.addEventListener('click', () => { S.onlyAgents.has(n.name) ? S.onlyAgents.delete(n.name) : S.onlyAgents.add(n.name); S.rightPane = 'feed'; render(); });
+    svg.appendChild(g); });
+  return panel('Who talks to whom', 'line width = messages exchanged · click an agent to filter the feed', h('div', null, svg, h('div', { class: 'note', text: `${F.n(net.messages_total)} messages on the bus so far. Agents never call each other directly: they publish typed messages and the bus delivers them in order.` })));
+}
+function conversationsPanel(st) {
+  const dl = st.dialogues || {}, trades = {}; (st.trades || []).forEach(t => trades[t.case] = t);
+  const keys = Object.keys(dl);
+  const rows = keys.map(c => { const d = dl[c], t = trades[c]; return h('tr', { class: 'click', onclick: () => openCase(c) }, h('td', { text: d.symbol }), h('td', { text: 'T' + (d.T || '?') }),
+    h('td', { class: t ? (t.pnl_usd >= 0 ? 'up' : 'dn') : (d.open ? 'amb' : 'mut'), text: t ? F.sgn(t.pnl_usd) : d.open ? 'OPEN' : (d.first_fail ? 'blocked: ' + d.first_fail : 'skipped') })); });
+  return panel('Conversations', 'whole deliberations behind trades, open positions and near misses', h('div', { class: 'scroll', style: 'max-height:280px' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['TOKEN', 'AGE', 'RESULT'].map(x => h('th', { text: x })))), h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 3, class: 'empty', text: 'No kept conversations yet.' }))))));
+}
+function busRight(st) {
+  const seg = h('div', { class: 'seg' }, [['feed', 'Live feed'], ['thread', 'Conversation']].map(([k, l]) => h('button', { class: S.rightPane === k ? 'on' : '', onclick: () => { S.rightPane = k; render(); }, text: l })));
+  return panel(S.rightPane === 'feed' ? 'Agent bus · every message' : 'Conversation', S.rightPane === 'feed' ? 'the typed messages the agents actually exchanged, newest first (click a line for the raw payload)' : 'in order, with each agent\'s raw payload', h('div', null, h('div', { style: 'margin-bottom:8px' }, seg), S.rightPane === 'feed' ? feed(st) : thread(st)), { live: S.src === 'live' });
+}
+function allMessages(st) {                  // the recent tail plus every line of every saved conversation, de-duplicated by message id
+  const seen = new Set(), out = [];
+  const take = (l) => { if (l && !seen.has(l.id)) { seen.add(l.id); out.push(l); } };
+  (st.bus_tail || []).forEach(take);
+  Object.keys(st.dialogues || {}).forEach(c => (st.dialogues[c].lines || []).forEach(take));
+  return out.sort((a, b) => a.id - b.id);
+}
+function feed(st) {
+  const all = allMessages(st);
+  const kinds = {}; all.forEach(l => kinds[l.kind] = (kinds[l.kind] || 0) + 1);
+  const q = S.q.trim().toLowerCase();
+  const lines = all.filter(l => !S.hideKinds.has(l.kind) && (!S.onlyAgents.size || S.onlyAgents.has(l.from) || (l.to && S.onlyAgents.has(l.to))) &&
+    (!q || (l.text + ' ' + (l.case || '') + ' ' + l.from + ' ' + l.kind).toLowerCase().includes(q))).slice(-300).reverse();
+  const bar = h('div', { class: 'filters' },
+    h('input', { id: 'q', type: 'text', placeholder: 'search text, token, case id…', value: S.q, oninput: (e) => { S.q = e.target.value; clearTimeout(S._qt); S._qt = setTimeout(render, 250); } }),
+    S.onlyAgents.size ? h('button', { class: 'fb on', onclick: () => { S.onlyAgents.clear(); render(); }, text: 'agents: ' + [...S.onlyAgents].map(x => x.slice(0, 1)).join(' ') + ' ✕' }) : null);
+  const kb = h('div', { class: 'filters' }, Object.keys(kinds).sort((a, b) => kinds[b] - kinds[a]).map(k => h('button', { class: 'fb' + (S.hideKinds.has(k) ? '' : ' on'), title: S.hideKinds.has(k) ? 'hidden: click to show' : 'shown: click to hide', onclick: () => { S.hideKinds.has(k) ? S.hideKinds.delete(k) : S.hideKinds.add(k); render(); }, text: k + ' ' + kinds[k] })));
+  const list = h('div', { class: 'feed' }, lines.length ? lines.map(msgLine) : h('div', { class: 'empty', text: 'No messages match. (Per-token "outcome" logs are hidden by default; turn them on above.)' }));
+  return h('div', null, bar, kb, list, h('div', { class: 'note', style: 'margin-top:6px', text: `showing ${lines.length} of ${all.length} messages kept in this snapshot (the recent tail plus every saved conversation)` }));
+}
+function msgLine(l) {
+  const open = S.openMsgs.has(l.id);
+  return h('div', { class: 'ml', onclick: (e) => { if (e.target.closest('a,.case')) return; open ? S.openMsgs.delete(l.id) : S.openMsgs.add(l.id); render(); } },
+    h('div', { class: 'h' }, h('span', { text: F.hms(l.t) }), h('span', { class: 'dot', style: 'background:' + agentColor(l.from) }), h('span', { class: 'who', style: 'color:' + agentColor(l.from), text: l.from }),
+      h('span', { text: '→ ' + (l.to || 'all') }), h('span', { class: 'kb ' + l.kind, text: l.kind }), l.case ? h('a', { class: 'case', href: '#', onclick: (e) => { e.preventDefault(); openCase(l.case); }, text: F.short(l.case.split(':')[0]) + ':' + l.case.split(':')[1] }) : null, h('span', { text: '#' + l.id })),
+    h('div', { class: 't', text: l.text }), open ? h('pre', { text: JSON.stringify(l.payload, null, 2) }) : null);
+}
+function thread(st) {
+  let dl = (st.dialogues || {})[S.selCase];
+  if (S.selCase && !dl) {                                   // not a kept conversation: rebuild what we can from the recent message tail
+    const ls = (st.bus_tail || []).filter(l => l.case === S.selCase);
+    if (ls.length) { const sc = (ls.find(l => l.kind === 'scores') || {}).payload || {}; dl = { symbol: (ls[0].text || '').split(':')[0], mint: (ls[0].payload || {}).mint, T: S.selCase.split(':')[1], gates: null, open: false, lines: ls, partial: true }; }
+  }
+  if (!S.selCase || !dl) return h('div', { class: 'empty', text: S.selCase ? 'That conversation is no longer kept in this snapshot (only open positions, recent trades and recent near misses are). The append-only data/trade_log.jsonl has every trade\'s full conversation.' : 'Pick a trade, position or message to read the whole conversation.' });
+  const t = (st.trades || []).find(x => x.case === S.selCase);
+  const gates = dl.gates || {};
+  const head = h('div', { style: 'margin-bottom:8px' }, dl.partial ? h('div', { class: 'note', text: 'Partial: only the messages still in the recent tail.' }) : null,
+    h('div', { style: 'display:flex;gap:10px;align-items:center' }, avatar(dl.symbol, dl.mint), h('div', null, h('b', { class: 'mono', text: dl.symbol + ' · decision age T=' + dl.T + 's' }), h('div', { class: 'ps mono', text: S.selCase }))),
+    h('div', { class: 'gates' }, Object.keys(gates).map(g => h('span', { class: 'gate ' + (gates[g] ? 'ok' : 'no'), text: (gates[g] ? '✓ ' : '✕ ') + g })),
+      t ? h('span', { class: 'gate ' + (t.pnl_usd >= 0 ? 'ok' : 'no'), text: 'closed ' + F.sgn(t.pnl_usd) + ' (' + F.pct(t.ret) + ') · ' + t.reason }) : dl.open ? h('span', { class: 'gate ok', text: 'position open' }) : null));
+  return h('div', null, head, h('div', { class: 'thread' }, dl.lines.map(l => {
+    const key = 'm' + l.id, open = S.openMsgs.has(key);
+    return h('div', { class: 'msg' }, h('div', { class: 'av', style: 'background:' + agentColor(l.from), text: l.from.slice(0, 1) }),
+      h('div', { class: 'bub' }, h('div', { class: 'h' }, h('b', { style: 'color:' + agentColor(l.from), text: l.from }), h('span', { text: '→ ' + (l.to || 'all') }), h('span', { class: 'kb ' + l.kind, text: l.kind }), h('span', { text: F.hms(l.t) })),
+        h('div', { class: 't', text: l.text }),
+        h('details', open ? { open: true, ontoggle: (e) => { if (!e.target.open) S.openMsgs.delete(key); } } : { ontoggle: (e) => { if (e.target.open) S.openMsgs.add(key); } }, h('summary', { text: 'raw payload' }), h('pre', { text: JSON.stringify(l.payload, null, 2) }))));
+  })));
+}
+
+// ---------------------------------------------------------------- TRADES
+function tabTrades(body) {
+  const st = S.state, e = st.edge || {}, b = st.balance, trades = st.trades || [];
+  body.appendChild(h('div', { class: 'grid g2' },
+    panel('Scorecard', 'every number below is computed from the paper broker\'s closed trades', h('div', null, h('div', { class: 'kpi' },
+      kpi('Trades', F.n(b.n_trades)), kpi('Win rate', e.hit_rate != null ? F.pct0(e.hit_rate, 0) : '–'), kpi('Mean / trade', F.pct(e.mean_ret), e.mean_ret >= 0 ? 'up' : 'dn'), kpi('Median / trade', F.pct(e.median_ret)),
+      kpi('Profit factor', e.profit_factor != null ? e.profit_factor.toFixed(2) : '–'), kpi('Realized', F.sgn(b.realized_usd), b.realized_usd >= 0 ? 'up' : 'dn')), ciBar(e))),
+    panel('Equity curve', 'paper equity over time (marked to market)', h('canvas', { height: '210', 'data-eq': JSON.stringify(e.equity_curve || []), 'data-base': b.start_usd }))));
+  body.appendChild(h('div', { style: 'height:12px' }));
+  // exit reasons, computed here from the trade list
+  const by = {}; trades.forEach(t => { const r = by[t.reason] = by[t.reason] || { n: 0, sum: 0, w: 0 }; r.n++; r.sum += t.ret; r.w += t.pnl_usd > 0 ? 1 : 0; });
+  body.appendChild(h('div', { class: 'grid g2' },
+    panel('How trades ended', 'exit reasons from M.E.R.C.U.R.Y', h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['REASON', 'N', 'WIN', 'MEAN RET'].map((x, i) => h('th', { class: i ? 'num' : '', text: x })))),
+      h('tbody', null, Object.keys(by).sort((a, c) => by[c].n - by[a].n).map(k => h('tr', null, h('td', { text: k }), h('td', { class: 'num', text: by[k].n }), h('td', { class: 'num', text: F.pct0(by[k].w / by[k].n, 0) }), h('td', { class: 'num ' + (by[k].sum >= 0 ? 'up' : 'dn'), text: F.pct(by[k].sum / by[k].n) })))))),
+    panel('Open positions', 'marked at the feed price, net of exit costs', h('div', { class: 'cards', style: 'max-height:240px' }, (st.positions || []).length ? st.positions.map(p => h('div', { class: 'tc', onclick: () => openCase(p.case) }, avatar(p.symbol, p.mint),
+      h('div', null, h('div', { class: 's', text: p.symbol }), h('div', { class: 'm' }, h('span', null, 'cost ', h('b', { text: F.usd(p.cost_usd) })), h('span', null, 'value ', h('b', { text: F.usd(p.value_usd) })), h('span', { text: F.dur(p.hold_s) }))),
+      h('div', { class: 'r' }, h('div', { class: p.pnl_pct >= 0 ? 'up' : 'dn', text: F.pct(p.pnl_pct) })))) : h('div', { class: 'empty', text: 'Flat: no open positions.' })))));
+  body.appendChild(h('div', { style: 'height:12px' }));
+  const sel = S.tradeSel && trades.find(t => t.case === S.tradeSel);
+  body.appendChild(panel('Every paper trade', `${trades.length} shown (newest first) · full history is in data/trade_log.jsonl · click a row for the chart and what the bots said`, h('div', null,
+    h('div', { class: 'scroll', style: 'max-height:420px' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['OPENED', 'TOKEN', 'COST', 'PNL', 'RETURN', 'HELD', 'EXIT'].map((x, i) => h('th', { class: i > 1 && i < 6 ? 'num' : '', text: x })))),
+      h('tbody', null, trades.map(t => h('tr', { class: 'click', onclick: () => { S.tradeSel = t.case; render(); } }, h('td', { text: F.clock(t.opened_t) }), h('td', { text: t.symbol }), h('td', { class: 'num', text: F.usd(t.cost_usd) }),
+        h('td', { class: 'num ' + (t.pnl_usd >= 0 ? 'up' : 'dn'), text: F.sgn(t.pnl_usd) }), h('td', { class: 'num ' + (t.ret >= 0 ? 'up' : 'dn'), text: F.pct(t.ret) }), h('td', { class: 'num', text: F.dur(t.hold_s) }), h('td', { text: t.reason })))))),
+    sel ? tradeDetail(sel) : null)));
+}
+function tradeDetail(t) {
+  const st = S.state, dl = (st.dialogues || {})[t.case], path = (st.paths || []).find(p => p.case === t.case);
+  return h('div', { class: 'ticket', style: 'margin-top:12px' }, h('div', { class: 'pt', style: 'margin-bottom:8px', text: t.symbol + ' · ' + F.clock(t.opened_t) + ' → ' + t.reason }),
+    h('div', { class: 'grid g2' }, path ? h('canvas', { height: '230', 'data-path': t.case }) : h('div', { class: 'note', text: 'Candles for this older trade are no longer in the snapshot.' }),
+      dl ? h('div', null, h('div', { class: 'gates' }, Object.keys(dl.gates || {}).map(g => h('span', { class: 'gate ' + (dl.gates[g] ? 'ok' : 'no'), text: (dl.gates[g] ? '✓ ' : '✕ ') + g }))),
+        h('div', { class: 'thread', style: 'max-height:260px' }, dl.lines.map(l => h('div', { class: 'msg' }, h('div', { class: 'av', style: 'background:' + agentColor(l.from), text: l.from.slice(0, 1) }), h('div', { class: 'bub' }, h('div', { class: 'h' }, h('b', { style: 'color:' + agentColor(l.from), text: l.from }), h('span', { class: 'kb ' + l.kind, text: l.kind }), h('span', { text: F.hms(l.t) })), h('div', { class: 't', text: l.text })))))
+        , h('div', { class: 'ps', style: 'margin-top:6px' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); openCase(t.case); }, text: 'open raw payloads in the Agent bus →' }))) : h('div', { class: 'note', text: 'The conversation for this older trade is only in data/trade_log.jsonl.' })));
+}
+function kpi(l, v, cls) { return h('div', null, h('div', { class: 'l', text: l }), h('div', { class: 'v ' + (cls || ''), text: v })); }
+function ciBar(e) {
+  if (e.mean_ret == null || e.ci_lo == null) return h('div', { class: 'note', style: 'margin-top:10px', text: 'No confidence interval yet (needs closed trades).' });
+  const lo = Math.min(-0.5, e.ci_lo - 0.05), hi = Math.max(0.5, e.ci_hi + 0.05), p = (v) => (100 * (v - lo) / (hi - lo)).toFixed(1) + '%';
+  return h('div', { style: 'margin-top:12px' }, h('div', { class: 'ps', text: `Mean return per trade with a 95% cluster-bootstrap interval (trades from the same creator are not treated as independent)` }),
+    h('div', { class: 'ci' }, h('div', { class: 'zero', style: 'left:' + p(0) }), h('div', { class: 'rng', style: `left:${p(e.ci_lo)};width:calc(${p(e.ci_hi)} - ${p(e.ci_lo)});background:${e.ci_lo > 0 ? '#35d68a99' : e.ci_hi < 0 ? '#ff5b5b99' : '#ffa21f88'}` }), h('div', { class: 'dotm', style: 'left:' + p(e.mean_ret) })),
+    h('div', { class: 'ps mono', text: `${F.pct(e.ci_lo)}  ·  mean ${F.pct(e.mean_ret)}  ·  ${F.pct(e.ci_hi)}   (the amber line is break-even)` }));
+}
+
+// ---------------------------------------------------------------- AGENTS
+function tabAgents(body) {
+  const st = S.state, net = st.network || { nodes: [], kinds: [] };
+  const kinds = {}; (net.kinds || []).forEach(k => (kinds[k.agent] = kinds[k.agent] || []).push(k));
+  body.appendChild(h('div', { class: 'note', style: 'margin-bottom:10px', text: 'Design rule: the language models propose and annotate, the ML models score, and the risk agent disposes. The red-team agent can only shrink or veto a position. Only V.E.R.O.N.I.C.A can change policy, and only after A.T.L.A.S validates the change on data it was not fitted on.' }));
+  body.appendChild(h('div', { class: 'grid g3' }, net.nodes.map(n => panel(n.name, n.kind.toUpperCase(), h('div', { class: 'ag' },
+    h('div', { class: 'rl', text: n.role }),
+    h('div', { class: 'st' }, h('span', null, 'received ', h('b', { text: F.n(n.received) })), h('span', null, 'sent ', h('b', { text: F.n(n.sent) })), h('span', null, 'errors ', h('b', { class: n.errors ? 'dn' : '', text: n.errors }))),
+    h('div', { class: 'ps', text: n.subscribes && n.subscribes.length ? 'listens to: ' + n.subscribes.join(', ').replace(/^\*$/, 'every message on the bus') : 'no bus subscriptions: reads the market feed directly' }),
+    h('div', { class: 'ps', text: 'says:' }), h('div', { class: 'kinds' }, (kinds[n.name] || []).map(k => h('span', { class: 'kb ' + k.kind, text: k.kind + ' ×' + F.k(k.n) }))),
+    n.last_error ? h('div', { class: 'dn mono', style: 'font-size:11px', text: 'last error: ' + n.last_error }) : null,
+    h('div', { class: 'ps', style: 'cursor:pointer;color:var(--amber)', onclick: () => { S.onlyAgents = new Set([n.name]); S.rightPane = 'feed'; S.tab = 'bus'; render(); }, text: 'read its messages →' })), { style: 'border-left:3px solid ' + agentColor(n.name) }))));
+}
+
+// ---------------------------------------------------------------- EVIDENCE
+function tabEvidence(body) {
+  const st = S.state, ml = st.model_lab || {}, e = st.edge || {}, off = ml.offline_eval || {}, par = S.parity;
+  const rankTbl = h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['T', 'AUC', 'PR-AUC', 'BASE', 'LIFT 1%', 'LIFT 5%'].map(x => h('th', { text: x })))),
+    h('tbody', null, (off.ranking || []).map(r => h('tr', null, [r.T + 's', r.auc, r.pr_auc, r.base_rate, r.lift_1pct, r.lift_5pct].map(x => h('td', { text: String(x) }))))));
+  const tradeTbl = h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['T', 'SELECTION', 'N', 'MEAN', '95% CI', 'WIN'].map(x => h('th', { text: x })))),
+    h('tbody', null, (off.trading || []).map(r => h('tr', null, h('td', { text: r.T + 's' }), h('td', { text: r.selection }), h('td', { text: F.n(r.trades) }),
+      h('td', { class: r.mean_pct >= 0 ? 'up' : 'dn', text: r.mean_pct + '%' }), h('td', { text: '[' + r.lo_pct + ', ' + r.hi_pct + ']' }), h('td', { text: r.win_rate })))));
+  const verdict = h('div', null,
+    h('ul', { class: 'clean' }, (e.reasons || []).map(r => h('li', { text: r })), h('li', { text: e.live_ready_note || '' })), ciBar(e),
+    h('div', { class: 'kpi', style: 'margin-top:10px' }, kpi('Traded trades', F.n(e.n_trades)), kpi('Shadow n', F.n(e.shadow_n)), kpi('Shadow mean', F.pct(e.shadow_mean)), kpi('Random baseline', F.pct(e.baseline_mean))));
+  const offline = h('div', null, h('div', { class: 'scroll', style: 'max-height:180px' }, rankTbl),
+    h('div', { class: 'note', style: 'margin:8px 0', text: 'Ranking works: the models really do find the launches that graduate. Trading it does not: every selection below loses after fees, tips, price impact and the 60-second delay.' }),
+    h('div', { class: 'scroll', style: 'max-height:210px' }, tradeTbl));
+  body.appendChild(h('div', { class: 'grid g2' },
+    panel("Is there an edge? W.A.R.D.E.N's verdict: " + (e.status || 'collecting').toUpperCase(), 'the swarm benches itself when the interval is proven negative', verdict),
+    panel('Offline evaluation', off.source || 'from the ML repo', offline)));
+  body.appendChild(h('div', { style: 'height:12px' }));
+  body.appendChild(h('div', { class: 'grid g2' },
+    panel('Does the swarm match the research code?', 'full test block, replayed through the live agents with no gate and no limits', par ? h('div', null,
+      h('div', { class: 'kpi' }, kpi('Offline trades', F.n(par.offline_rows)), kpi('Swarm trades', F.n(par.swarm_closed)), kpi('Same exit reason', F.pct0(par.exit_reason_identical_frac, 2)), kpi('Mean ret offline', F.pct(par.mean_ret_offline, 2)), kpi('Mean ret swarm', F.pct(par.mean_ret_swarm, 2)), kpi('Within 0.5pp', F.pct0(par.within_0_5pp || par['within_0.5pp'], 1))),
+      h('div', { class: 'note', style: 'margin-top:8px', text: par.what + ' ' + par.note })) : h('div', { class: 'empty', text: 'data/parity.json not found.' })),
+    panel('Model calibration (does 5% mean 5%?)', 'bins of predicted graduation score vs how often those launches really graduated (validation data)', reliability(ml))));
+  body.appendChild(h('div', { style: 'height:12px' }));
+  body.appendChild(h('div', { class: 'grid g2' },
+    panel('Drift & labels', 'population-stability index of live inputs vs training (≥0.25 means a regime shift)', h('div', { class: 'kpi' }, ['120', '300'].map(T => kpi('PSI T=' + T, (ml.psi || {})[T] != null ? ml.psi[T].toFixed(3) : '–', (ml.psi || {})[T] > .25 ? 'dn' : ''))
+      .concat(['120', '300'].map(T => kpi('Labels T=' + T, F.n((ml.labels || {})[T])))), kpi('Regime shift', ml.regime_shift ? 'YES' : 'no', ml.regime_shift ? 'dn' : ''))),
+    panel('What this paper test does NOT model', 'all of these make real trading worse than the paper result', h('ul', { class: 'clean' },
+      ['MEV and sniper competition: other bots buy before you', 'Sandwiching, failed transactions and RPC lag', 'Partial fills and queue position', 'Creator and holder data are not available from the free live feeds, so those inputs are missing live', 'Live uses a random sample of launches (API budget), the research used every launch', 'SOL price is an assumption (shown in the header)'].map(x => h('li', { text: x }))))));
+}
+function reliability(ml) {
+  const rel = ml.reliability || {}; const out = h('div');
+  ['120', '300'].forEach(T => {
+    const bins = rel[T] || []; if (!bins.length) return;
+    out.appendChild(h('div', { class: 'ps', style: 'margin:8px 0 4px', text: 'T = ' + T + ' s' }));
+    const mx = Math.max(0.05, ...bins.map(b => b.wilson_hi || b.rate));
+    bins.forEach(b => { const mid = (b.lo + b.hi) / 2; out.appendChild(h('div', { class: 'rel' }, h('span', { text: 'p≈' + (mid * 100).toFixed(1) + '%' }),
+      h('div', { class: 'b', title: `n=${b.n} · observed ${(b.rate * 100).toFixed(2)}% [${(b.wilson_lo * 100).toFixed(2)}, ${(b.wilson_hi * 100).toFixed(2)}]` }, h('i', { style: `width:${100 * b.rate / mx}%` }), h('u', { style: `left:${100 * mid / mx}%` })),
+      h('span', { text: (b.rate * 100).toFixed(1) + '%' }))); });
+  });
+  out.appendChild(h('div', { class: 'note', style: 'margin-top:6px', text: 'Bar = how often launches in that score bin really graduated; white tick = the score itself. Ticks sitting on the bar end mean the score is honest.' }));
+  return out;
+}
+
+// ---------------------------------------------------------------- LEARNING
+function tabLearning(body) {
+  const st = S.state, ml = st.model_lab || {}, props = ml.proposals || [], vals = {}; (ml.validations || []).forEach(v => vals[v.pid] = v);
+  body.appendChild(h('div', { class: 'note', style: 'margin-bottom:10px', text: 'The loop: E.V.O.L.V.E labels every launch 75 minutes after the decision, fits recalibrations and exit-rule alternatives, A.T.L.A.S tests each on labels the fit never saw, and V.E.R.O.N.I.C.A applies only the ones that pass. Nothing changes silently: each proposal and its verdict is below.' }));
+  body.appendChild(h('div', { class: 'grid g2' },
+    panel('Current policy', 'version ' + st.meta.policy_version, h('div', null,
+      h('div', { class: 'ps', text: 'Entry gate (calibrated P(graduate) must be ≥)' }), h('div', { class: 'kpi' }, Object.keys(ml.gate || {}).map(T => kpi('T=' + T + 's', ((ml.gate[T]) * 100).toFixed(1) + '%'))),
+      h('div', { class: 'ps', style: 'margin-top:10px', text: 'Exit rule' }), h('div', { class: 'kpi' }, Object.keys(ml.exit_rule || {}).map(k => kpi(k.replace(/_/g, ' '), String(ml.exit_rule[k])))),
+      h('div', { class: 'ps', style: 'margin-top:10px', text: 'Risk limits' }), h('div', { class: 'kpi' }, Object.keys(ml.limits || {}).map(k => kpi(k.replace(/_/g, ' '), ml.limits[k] == null ? 'auto' : String(ml.limits[k])))))),
+    panel('Policy history', 'every accepted change', (ml.policy_history || []).length ? h('table', { class: 'tbl' }, h('tbody', null, ml.policy_history.map(p => h('tr', null, h('td', { text: F.clock(p.ts) }), h('td', { text: p.from + ' → ' + p.to }), h('td', { text: p.why }))))) : h('div', { class: 'empty', text: 'No policy change has passed validation yet. The first version is still in force.' }))));
+  body.appendChild(h('div', { style: 'height:12px' }));
+  body.appendChild(panel('Proposals and their verdicts', 'a proposal needs an out-of-sample improvement whose 95% interval excludes zero', h('div', { class: 'scroll', style: 'max-height:520px' }, h('table', { class: 'tbl' },
+    h('thead', null, h('tr', null, ['ID', 'WHAT', 'WHY', 'VERDICT'].map(x => h('th', { text: x })))),
+    h('tbody', null, props.length ? props.slice().reverse().map(p => { const v = vals[p.pid];
+      return h('tr', null, h('td', { text: p.pid }), h('td', { style: 'white-space:normal;max-width:260px', text: p.path + (p.old != null ? ' : ' + JSON.stringify(p.old) + ' → ' : ' → ') + JSON.stringify(p.new) }), h('td', { style: 'white-space:normal;max-width:360px', text: p.rationale }),
+        h('td', { style: 'white-space:normal;max-width:360px', class: v ? (v.accept ? 'up' : 'dn') : 'amb', text: v ? (v.accept ? 'ACCEPTED · ' : 'rejected · ') + (v.reasons || []).join('; ') : 'pending' })); }) : h('tr', null, h('td', { colspan: 4, class: 'empty', text: 'No proposals yet: the learner needs enough labelled launches first.' })))))));
+  body.appendChild(h('div', { style: 'height:12px' }));
+  body.appendChild(panel('Hourly digests', 'J.A.R.V.I.S\'s own summary lines', h('ul', { class: 'clean' }, (st.digests || []).map(d => h('li', { text: F.clock(d.t) + ' — ' + d.text })))));
+}
+
+// ---------------------------------------------------------------- ARCHIVE
+function tabArchive(body) {
+  const a = S.archive;
+  if (!a) { body.appendChild(h('div', { class: 'empty', text: 'data/archive_grok.json not found.' })); return; }
+  body.appendChild(panel('RETIRED · Grok-era results', a.status, h('div', null,
+    h('div', { class: 'kpi' }, kpi('Reported equity', F.usd(a.reported.equity_usd)), kpi('Reported total', F.sgn(a.reported.total_pnl_usd)), kpi('Closed trades', a.reported.closed.wins + 'W/' + a.reported.closed.losses + 'L'), kpi('As of', a.reported_as_of)),
+    h('table', { class: 'tbl', style: 'margin-top:10px' }, h('thead', null, h('tr', null, ['TRADE', 'ID', 'RESULT', 'PNL'].map(x => h('th', { text: x })))), h('tbody', null, a.closed_trades.map(t => h('tr', null, h('td', { text: t.symbol }), h('td', { text: t.id }), h('td', { text: t.result }), h('td', { class: t.pnl_usd >= 0 ? 'up' : 'dn', text: F.sgn(t.pnl_usd) }))))),
+    h('div', { class: 'ps', style: 'margin-top:8px', text: 'Open when retired: ' + a.open_positions.join(' · ') }),
+    h('ul', { class: 'clean' }, a.caveats.map(c => h('li', { text: c })))), { cls: 'archive' }));
+}
+
+// ---------------------------------------------------------------- boot
+(function () { const q = new URLSearchParams(location.search); const t = q.get('tab'); if (t && TABS.some(x => x[0] === t)) S.tab = t; if (q.get('pane')) S.rightPane = q.get('pane'); if (q.get('case')) S.selCase = q.get('case'); if (q.get('trade')) S.tradeSel = q.get('trade'); })();
+window.addEventListener('resize', () => { clearTimeout(S._rt); S._rt = setTimeout(drawCharts, 150); });
+load(true);
+setInterval(() => { if (S.src === 'live' && !document.hidden) load(false); }, CFG.pollMs);
+})();

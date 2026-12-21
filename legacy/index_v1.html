@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GROK MEME BOTS — Live Night Sniper</title>
+<script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #01030a;
+  --panel: rgba(5,8,16,0.88);
+  --border: rgba(255,255,255,0.09);
+  --green: #00ff9f;
+  --green-soft: rgba(0,255,159,0.18);
+  --red: #ff2d55;
+  --red-soft: rgba(255,45,85,0.18);
+  --yellow: #ffcc00;
+  --cyan: #00e5ff;
+  --purple: #c084ff;
+  --orange: #ff7a00;
+  --text: #f8fafc;
+  --muted: #6b728a;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 11.5px;
+  height: 100vh;
+  overflow: hidden;
+  background-image: radial-gradient(ellipse at 15% 0%, rgba(192,132,255,0.18) 0%, transparent 45%),
+                    radial-gradient(ellipse at 85% 100%, rgba(0,255,159,0.12) 0%, transparent 45%);
+}
+.app {
+  display: grid;
+  grid-template-rows: 52px 36px 1fr 165px 34px;
+  height: 100vh;
+  gap: 5px;
+  padding: 5px;
+}
+.glass {
+  background: var(--panel);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.header { display: flex; justify-content: space-between; align-items: center; padding: 0 10px; }
+.logo h1 { font-size: 15px; font-weight: 800; }
+.logo h1 span { color: var(--yellow); }
+.logo .sub { font-size: 9px; color: var(--muted); }
+.balance { font-family: 'JetBrains Mono', monospace; font-size: 22px; font-weight: 700; color: var(--green); }
+.pnl-summary { font-size: 10.5px; margin-top: 1px; }
+.pipeline { display: flex; align-items: center; gap: 3px; padding: 0 8px; overflow-x: auto; }
+.pipe-step {
+  padding: 3px 9px;
+  background: rgba(255,255,255,0.05);
+  border-radius: 11px;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.pipe-step.active {
+  background: linear-gradient(90deg, rgba(192,132,255,0.4), rgba(0,255,159,0.3));
+  color: var(--yellow);
+  box-shadow: 0 0 14px rgba(255,204,0,0.35);
+}
+.main { display: grid; grid-template-columns: 220px 1fr 250px; gap: 5px; min-height: 0; }
+@media (max-width: 800px) {
+  .main { grid-template-columns: 1fr; }
+  .app { grid-template-rows: 52px 36px auto 140px 34px; overflow-y: auto; height: auto; min-height: 100vh; }
+}
+.panel { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+.panel-header {
+  padding: 7px 9px;
+  font-weight: 700;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.filters { display: flex; gap: 2px; flex-wrap: wrap; }
+.filter-btn {
+  padding: 1px 6px;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font-size: 8px;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--muted);
+}
+.filter-btn.active { background: var(--yellow); color: #000; }
+.token-list { overflow-y: auto; flex: 1; padding: 2px; }
+.token-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 5px;
+  border-radius: 5px;
+  margin-bottom: 1px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.token-item:hover, .token-item.active { background: rgba(192,132,255,0.14); border-color: rgba(192,132,255,0.35); }
+.token-logo {
+  width: 26px; height: 26px; border-radius: 5px;
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 800; font-size: 9.5px; flex-shrink: 0;
+}
+.token-name { font-weight: 600; font-size: 10.5px; }
+.token-stats { font-size: 8.5px; color: var(--muted); }
+.token-change { font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 10.5px; }
+.up { color: var(--green); } .down { color: var(--red); }
+.chart-container { position: relative; flex: 1; min-height: 160px; }
+#chart { width: 100%; height: 100%; }
+.trade-panel { padding: 8px; display: flex; flex-direction: column; gap: 5px; }
+.price-display { font-family: 'JetBrains Mono', monospace; font-size: 24px; font-weight: 700; }
+.position-box {
+  background: var(--green-soft);
+  border: 1px solid rgba(0,255,159,0.35);
+  border-radius: 5px;
+  padding: 7px;
+}
+.position-box.loss { background: var(--red-soft); border-color: rgba(255,45,85,0.35); }
+.btn {
+  width: 100%; padding: 9px; border: none; border-radius: 5px;
+  font-weight: 800; font-size: 11.5px; cursor: pointer;
+}
+.btn-buy { background: var(--green); color: #000; }
+.btn-sell { background: var(--red); color: #fff; }
+.btn-buying { background: var(--yellow); color: #000; animation: pulse 0.6s infinite; }
+@keyframes pulse { 50% { opacity: 0.55; } }
+.bottom { display: grid; grid-template-columns: 1fr 1fr 1fr 1.05fr; gap: 5px; }
+@media (max-width: 800px) { .bottom { grid-template-columns: 1fr 1fr; } }
+.table { width: 100%; border-collapse: collapse; font-size: 10px; }
+.table th, .table td { padding: 3px 5px; text-align: left; border-bottom: 1px solid var(--border); }
+.table th { color: var(--muted); font-weight: 600; font-size: 8.5px; text-transform: uppercase; }
+.ledger-entry { font-size: 10px; padding: 3px 5px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; }
+.bots-bar { display: flex; gap: 4px; align-items: center; padding: 0 7px; overflow-x: auto; }
+.bot-chip {
+  display: flex; align-items: center; gap: 3px; padding: 2px 7px;
+  background: rgba(255,255,255,0.05);
+  border-radius: 12px; white-space: nowrap; border: 1px solid var(--border);
+  font-size: 9.5px;
+}
+.bot-chip.active { border-color: var(--yellow); color: var(--yellow); }
+.status-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--green); }
+.platform-badge { font-size: 7px; padding: 0 3px; border-radius: 2px; font-weight: 700; margin-left: 2px; }
+.pump { background: #ff7a00; color: #000; }
+.bonk { background: #ffcc00; color: #000; }
+.ray { background: #00e5ff; color: #000; }
+.base { background: #0052ff; color: #fff; }
+.progress-bar { height: 2px; background: rgba(255,255,255,0.12); border-radius: 1px; margin-top: 1px; }
+.progress-fill { height: 100%; background: linear-gradient(90deg, var(--orange), var(--yellow)); }
+::-webkit-scrollbar { width: 3px; height: 3px; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 2px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="glass header">
+    <div class="logo">
+      <h1>GROK <span>MEME BOTS</span></h1>
+      <div class="sub">Live Night Sniper · Pump · Bonk · Ray · Paper</div>
+    </div>
+    <div style="text-align:right">
+      <div class="balance" id="balance">$200.00</div>
+      <div class="pnl-summary" id="pnl-summary"><span class="up">+$0.00</span> · 0.0% · 0 trades</div>
+    </div>
+  </div>
+
+  <div class="glass pipeline">
+    <div class="pipe-step">NEW</div><div class="pipe-step">CONTRACT</div><div class="pipe-step">HOLDERS</div>
+    <div class="pipe-step">DEV+LP</div><div class="pipe-step active">BUY</div><div class="pipe-step">SELL</div>
+    <div style="margin-left:auto;color:var(--yellow);font-weight:600;font-size:10px" id="pipe-status">Scanning all pairs…</div>
+  </div>
+
+  <div class="main">
+    <div class="glass panel">
+      <div class="panel-header">
+        <span>Live New Pairs</span>
+        <div class="filters">
+          <div class="filter-btn active" onclick="setFilter('all')">ALL</div>
+          <div class="filter-btn" onclick="setFilter('pump')">PUMP</div>
+          <div class="filter-btn" onclick="setFilter('bonk')">BONK</div>
+          <div class="filter-btn" onclick="setFilter('ray')">RAY</div>
+          <div class="filter-btn" onclick="setFilter('almost')">ALMOST</div>
+        </div>
+      </div>
+      <div class="token-list" id="token-list"></div>
+    </div>
+
+    <div class="glass panel">
+      <div class="panel-header">
+        <span id="chart-title">Select pair</span>
+        <span id="chart-stats" style="font-family:JetBrains Mono;font-size:10px;color:var(--muted)"></span>
+      </div>
+      <div class="chart-container"><div id="chart"></div></div>
+    </div>
+
+    <div class="glass panel">
+      <div class="panel-header">
+        <span>Execution</span>
+        <span style="font-size:8.5px;color:var(--muted)">A.P.O.L.L.O · V.E.R.O.N.I.C.A</span>
+      </div>
+      <div class="trade-panel">
+        <div class="price-display" id="current-price">—</div>
+        <div style="font-size:10px;color:var(--muted)" id="liq-vol">Liq · Vol · Platform</div>
+        <div class="position-box" id="position-box"><div style="font-size:10px;color:var(--muted)">No position</div></div>
+        <button class="btn btn-buying" id="action-btn">SCANNING…</button>
+        <div style="display:flex;gap:2px">
+          <button class="btn" style="background:rgba(255,255,255,0.07);flex:1;font-size:10px;padding:6px;color:var(--text)">25%</button>
+          <button class="btn" style="background:rgba(255,255,255,0.07);flex:1;font-size:10px;padding:6px;color:var(--text)">50%</button>
+          <button class="btn btn-sell" style="flex:1;font-size:10px;padding:6px">100%</button>
+        </div>
+        <div style="font-size:9.5px;color:var(--muted);line-height:1.3">Paper · Multi-launchpad<br>Veto on · Exits managed</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bottom">
+    <div class="glass panel"><div class="panel-header">Just Created</div><div style="overflow:auto;flex:1" id="new-stream"></div></div>
+    <div class="glass panel"><div class="panel-header">Almost Migrated</div><div style="overflow:auto;flex:1" id="almost-list"></div></div>
+    <div class="glass panel"><div class="panel-header">Fills & PNLs</div><div style="overflow:auto;flex:1"><table class="table" id="tx-table"></table></div></div>
+    <div class="glass panel"><div class="panel-header">Paper Ledger</div><div style="overflow:auto;flex:1" id="ledger"></div></div>
+  </div>
+
+  <div class="glass bots-bar" id="bots-bar"></div>
+</div>
+
+<script>
+const bots = [
+  {id:"friday",name:"F.R.I.D.A.Y",role:"Scanner",active:true},
+  {id:"apollo",name:"A.P.O.L.L.O",role:"Exec",active:true},
+  {id:"veronica",name:"V.E.R.O.N.I.C.A",role:"Risk",active:true},
+  {id:"mercury",name:"M.E.R.C.U.R.Y",role:"Exits",active:true},
+  {id:"karen",name:"K.A.R.E.N",role:"Red Team",active:true},
+  {id:"jarvis",name:"J.A.R.V.I.S",role:"Coord",active:true}
+];
+
+const STARTING_BALANCE = 200;
+let balance = STARTING_BALANCE;
+let totalPnl = 0;
+let tradeCount = 0;
+let tokens = [], almost = [], currentPair = null, filterMode = 'all';
+let chart, candleSeries;
+let ledger = JSON.parse(localStorage.getItem('grok-ledger') || '[]');
+let newStream = [];
+
+const PLATFORMS = ['pump','bonk','ray','base'];
+const BASE_NAMES = ["PEPE","WIF","BONK","POPCAT","MEW","MYRO","SLERF","BOME","GIGA","FART","MOODENG","PNUT","GOAT","ACT","CHILL","FWOG","MICHI","RETARD","MOTHER","DADDY"];
+
+function randomToken() {
+  const plat = PLATFORMS[Math.floor(Math.random()*PLATFORMS.length)];
+  const base = BASE_NAMES[Math.floor(Math.random()*BASE_NAMES.length)];
+  const sym = base + Math.floor(Math.random()*90);
+  const progress = Math.floor(Math.random()*100);
+  return {
+    sym, name: base, mc: Math.floor(Math.random()*1500000)+12000,
+    vol: Math.floor(Math.random()*350000)+6000, chg: (Math.random()*80-25).toFixed(1),
+    price: Math.random()*0.0004 + 0.0000008, liq: Math.floor(Math.random()*700000)+15000,
+    chain: plat==='base'?'base':'solana', platform: plat, progress, created: Date.now()
+  };
+}
+
+function generatePool(count=20) {
+  tokens = [];
+  for(let i=0;i<count;i++) tokens.push(randomToken());
+  almost = tokens.filter(t => t.progress > 60 && t.progress < 96);
+  newStream = tokens.slice(0,9).map(t => ({...t}));
+}
+
+function fmt(n) {
+  if (!n) return "—";
+  if (n >= 1e6) return (n/1e6).toFixed(1)+"M";
+  if (n >= 1e3) return (n/1e3).toFixed(1)+"K";
+  return Number(n).toFixed(1);
+}
+
+function updatePnlSummary() {
+  const pct = ((balance - STARTING_BALANCE)/STARTING_BALANCE*100).toFixed(1);
+  document.getElementById('pnl-summary').innerHTML = `
+    <span class="${totalPnl>=0?'up':'down'}">${totalPnl>=0?'+':''}$${totalPnl.toFixed(2)}</span> · 
+    <span class="${pct>=0?'up':'down'}">${pct>=0?'+':''}${pct}%</span> · ${tradeCount} trades
+  `;
+}
+
+function initChart() {
+  const c = document.getElementById('chart');
+  chart = LightweightCharts.createChart(c, {
+    layout:{background:{color:'transparent'},textColor:'#6b728a'},
+    grid:{vertLines:{color:'rgba(255,255,255,0.06)'},horzLines:{color:'rgba(255,255,255,0.06)'}},
+    rightPriceScale:{borderColor:'rgba(255,255,255,0.12)'},
+    timeScale:{borderColor:'rgba(255,255,255,0.12)',timeVisible:true},
+    width:c.clientWidth, height:c.clientHeight || 180
+  });
+  candleSeries = chart.addCandlestickSeries({
+    upColor:'#00ff9f',downColor:'#ff2d55',borderUpColor:'#00ff9f',borderDownColor:'#ff2d55',
+    wickUpColor:'#00ff9f',wickDownColor:'#ff2d55'
+  });
+  window.addEventListener('resize', () => chart.applyOptions({width:c.clientWidth,height:c.clientHeight}));
+}
+
+function generateCandles(base=0.0001) {
+  const data=[]; let t=Math.floor(Date.now()/1000)-3000; let p=base;
+  for(let i=0;i<60;i++){
+    const o=p; const c=o*(1+(Math.random()-0.43)*0.25); const h=Math.max(o,c)*1.08; const l=Math.min(o,c)*0.92;
+    data.push({time:t,open:o,high:h,low:l,close:c}); p=c; t+=70;
+  }
+  candleSeries.setData(data);
+  document.getElementById('current-price').textContent = p<0.01 ? p.toExponential(2) : p.toFixed(6);
+}
+
+function setFilter(mode) {
+  filterMode = mode;
+  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+  event.target.classList.add('active');
+  renderAll();
+}
+
+function renderAll() {
+  let display = tokens;
+  if (filterMode === 'pump') display = tokens.filter(t => t.platform === 'pump');
+  if (filterMode === 'bonk') display = tokens.filter(t => t.platform === 'bonk');
+  if (filterMode === 'ray') display = tokens.filter(t => t.platform === 'ray');
+  if (filterMode === 'almost') display = almost;
+
+  document.getElementById('token-list').innerHTML = display.map(t => `
+    <div class="token-item ${currentPair && currentPair.sym===t.sym?'active':''}" onclick="selectTokenBySym('${t.sym}')">
+      <div class="token-logo" style="background:${t.platform==='pump'?'#ff7a00':t.platform==='bonk'?'#ffcc00':t.platform==='ray'?'#00e5ff':'#0052ff'}">${t.sym.slice(0,2)}</div>
+      <div style="flex:1;min-width:0">
+        <div class="token-name">${t.sym}<span class="platform-badge ${t.platform}">${t.platform.toUpperCase()}</span></div>
+        <div class="token-stats">$${fmt(t.mc)} · ${t.progress}%</div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${t.progress}%"></div></div>
+      </div>
+      <div class="token-change ${t.chg>=0?'up':'down'}">${t.chg>=0?'+':''}${t.chg}%</div>
+    </div>`).join('');
+
+  document.getElementById('new-stream').innerHTML = newStream.slice(0,8).map(t => `
+    <div style="padding:4px 6px;border-bottom:1px solid var(--border);font-size:9.5px">
+      <strong>${t.sym}</strong> <span class="platform-badge ${t.platform}">${t.platform}</span> · ${Math.max(1,Math.floor((Date.now()-t.created)/1000))}s
+    </div>`).join('') || '<div style="padding:5px;color:var(--muted)">Watching…</div>';
+
+  document.getElementById('almost-list').innerHTML = almost.slice(0,7).map(t => `
+    <div style="padding:4px 6px;border-bottom:1px solid var(--border);font-size:9.5px">
+      <strong>${t.sym}</strong> · ${t.progress}% <span class="platform-badge ${t.platform}">${t.platform}</span>
+    </div>`).join('') || '<div style="padding:5px;color:var(--muted)">None</div>';
+
+  document.getElementById('tx-table').innerHTML = `
+    <tr><th>Time</th><th>Side</th><th>Token</th><th>PNL</th></tr>
+    ${ledger.slice(0,6).map(e => `
+      <tr>
+        <td>${new Date(e.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</td>
+        <td class="${e.side==='BUY'?'up':'down'}">${e.side}</td>
+        <td>${e.token}</td>
+        <td class="${e.pnl>=0?'up':'down'}">${e.pnl>=0?'+':''}$${e.pnl}</td>
+      </tr>`).join('')}`;
+
+  renderLedger();
+  renderBots();
+  updatePnlSummary();
+}
+
+function selectTokenBySym(sym) {
+  const idx = tokens.findIndex(t => t.sym === sym);
+  if (idx >= 0) selectToken(idx);
+}
+
+function selectToken(idx) {
+  currentPair = tokens[idx];
+  if (!currentPair) return;
+  document.getElementById('chart-title').textContent = `${currentPair.sym} · ${currentPair.platform.toUpperCase()}`;
+  document.getElementById('chart-stats').textContent = `$${fmt(currentPair.mc)} · ${currentPair.chg>=0?'+':''}${currentPair.chg}%`;
+  document.getElementById('liq-vol').textContent = `Liq $${fmt(currentPair.liq)} · Vol $${fmt(currentPair.vol)} · ${currentPair.platform}`;
+  generateCandles(currentPair.price || 0.0001);
+  updatePosition();
+}
+
+function updatePosition() {
+  const pnl = (Math.random()*50-14).toFixed(1);
+  const profit = parseFloat(pnl)>=0;
+  const box = document.getElementById('position-box');
+  box.className = 'position-box' + (profit?'':' loss');
+  box.innerHTML = `<div style="font-size:9.5px;color:var(--muted)">POS · ${currentPair.sym}</div><div style="font-size:16px;font-weight:800;color:${profit?'var(--green)':'var(--red)'}">${profit?'+':''}${pnl}%</div>`;
+  const btn = document.getElementById('action-btn');
+  const r = Math.random();
+  if (r>0.55) { btn.textContent='BUYING…'; btn.className='btn btn-buying'; }
+  else if (r>0.25) {
+    const sold = (Math.random()*45+4).toFixed(1);
+    btn.textContent=`SOLD +$${sold}`; btn.className='btn btn-sell';
+    addLedgerEntry('SELL', currentPair.sym, parseFloat(sold));
+  } else { btn.textContent=`BUY ${currentPair.sym}`; btn.className='btn btn-buy'; }
+}
+
+function addLedgerEntry(side, token, pnl) {
+  const entry = {time: new Date().toISOString(), side, token, pnl: pnl.toFixed(2)};
+  ledger.unshift(entry);
+  if (ledger.length > 35) ledger.pop();
+  localStorage.setItem('grok-ledger', JSON.stringify(ledger));
+  totalPnl += parseFloat(entry.pnl);
+  tradeCount++;
+  balance = STARTING_BALANCE + totalPnl;
+  document.getElementById('balance').textContent = '$'+balance.toFixed(2);
+  renderLedger();
+  updatePnlSummary();
+}
+
+function renderLedger() {
+  document.getElementById('ledger').innerHTML = ledger.slice(0,9).map(e => `
+    <div class="ledger-entry">
+      <span><span style="color:var(--muted)">${new Date(e.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span> <span class="${e.side==='BUY'?'up':'down'}">${e.side}</span> ${e.token}</span>
+      <span style="color:${e.pnl>=0?'var(--green)':'var(--red)'}">${e.pnl>=0?'+':''}$${e.pnl}</span>
+    </div>`).join('') || '<div style="padding:5px;color:var(--muted)">Ready</div>';
+}
+
+function renderBots() {
+  document.getElementById('bots-bar').innerHTML = bots.map(b => `
+    <div class="bot-chip ${b.active?'active':''}"><span class="status-dot"></span>${b.name.split('.')[0]} · ${b.role}</div>
+  `).join('') + `<div style="margin-left:auto;color:var(--muted);font-size:9px">Paper · $200 · Live</div>`;
+}
+
+function spawnNew() {
+  const fresh = randomToken();
+  tokens.unshift(fresh);
+  if (tokens.length > 18) tokens.pop();
+  newStream.unshift(fresh);
+  if (newStream.length > 10) newStream.pop();
+  almost = tokens.filter(t => t.progress > 60 && t.progress < 96);
+  document.getElementById('pipe-status').textContent = `New ${fresh.platform.toUpperCase()}: ${fresh.sym}`;
+  document.getElementById('pipe-status').style.color = 'var(--green)';
+  renderAll();
+  if (Math.random() > 0.65) selectToken(0);
+}
+
+generatePool();
+initChart();
+renderAll();
+if (tokens.length) selectToken(0);
+setInterval(spawnNew, 1200);
+setInterval(() => { if(currentPair) generateCandles(currentPair.price); updatePosition(); }, 1400);
+setInterval(() => { if(Math.random()>0.75 && tokens.length) selectToken(Math.floor(Math.random()*Math.min(tokens.length,7))); }, 800);
+</script>
+</body>
+</html>

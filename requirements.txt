@@ -1,0 +1,9 @@
+# Runtime for the live paper swarm, the dashboard data writer and the tests.
+# No torch / transformers: the live desk only needs the tabular models in ml/models.
+numpy>=2.0
+pandas>=2.2
+pyarrow>=16
+scikit-learn>=1.4
+lightgbm>=4.3
+duckdb>=1.0        # only the historical replay reads the training corpus; the live loop does not
+pytest>=8

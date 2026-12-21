@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - run: python -m pytest tests -q
+      - name: Dashboard script parses
+        run: node --check assets/app.js
+      - name: Dashboard data is valid JSON
+        run: |
+          python - <<'PY'
+          import json
+          for p in ("data/replay/state.json", "data/replay/frames.json", "data/parity.json", "data/archive_grok.json"):
+              json.load(open(p)); print("ok", p)
+          PY
+      - name: No secrets or order endpoints in the code
+        run: |
+          ! grep -rniE "private_?key|secret_?key|seed_?phrase|signTransaction|sendTransaction|api-key\s*[:=]\s*['\"][A-Za-z0-9]{20,}" swarm assets index.html scripts || (echo "found something that looks like a key or an order call"; exit 1)
