@@ -7,7 +7,7 @@ data/checkpoint.pkl
 data/*.tmp
 .env
 *.key
-live/
+/live/
 # files a local `swarm.cli run` writes into data/ (the live state is published on the `data` branch instead)
 data/state.json
 data/trade_log.jsonl

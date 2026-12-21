@@ -99,7 +99,7 @@ bash scripts/ab_test.sh                              # the held-out A/B above (~
 
 ## What was and was not tested
 
-- **Tested:** 39 unit and integration tests; a held-out A/B of four policy profiles on the 41,042-launch test block; a full-corpus parity replay against the research simulator; a full gated replay of the held-out block; the live loop against the real GeckoTerminal, DexScreener and RugCheck APIs (minutes at a time), including a checkpoint save and resume; the dashboard in headless Chrome on desktop and phone widths.
+- **Tested:** 41 unit and integration tests; a held-out A/B of four policy profiles on the 41,042-launch test block; a full-corpus parity replay against the research simulator; a full gated replay of the held-out block; the live loop against the real GeckoTerminal, DexScreener and RugCheck APIs (minutes at a time), including a checkpoint save and resume; the dashboard in headless Chrome on desktop and phone widths.
 - **Not tested:** a multi-hour live run (and so the learner's behaviour on live data, where creator and holder features are missing); the 75-minute outcome labelling on live data (only with a shortened setting); the GitHub Actions workflow on GitHub.
 - **Live data is thinner than the training data.** The free APIs give no creator history, dev buy, Mayhem flag or holder data, and the API budget limits coverage to a random sample of launches (shown as "missed window" and "api budget deferred" counts). The models were evaluated with features that exist live, but the research numbers used every launch.
 - The learner recalibrates scores and tunes exit parameters. It does **not** retrain the tree models: the training corpus is not in this repo.
