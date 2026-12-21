@@ -16,7 +16,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
       - run: pip install -r requirements.txt
-      - run: python -m pytest tests -q
+      - run: python -m pytest tests ml/tests -q
       - name: Dashboard script parses
         run: node --check assets/app.js
       - name: Dashboard data is valid JSON
