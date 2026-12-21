@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from swarm.agents.base import Agent
+from swarm.fsutil import replace_retry
 from swarm.schemas import describe
 
 SUPPLY = 1e9
@@ -452,7 +453,11 @@ class Jarvis(Agent):
         snap = self.snapshot(light=light)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(snap, default=float, separators=(",", ":"), allow_nan=False) if _nan_safe(snap) else json.dumps(_scrub(snap), default=float, separators=(",", ":")))
-        tmp.replace(path)
+        try:
+            replace_retry(tmp, path)
+        except PermissionError:          # a reader kept the file open for the whole retry window: skip this write, the next step writes again
+            self.write_skips = getattr(self, "write_skips", 0) + 1
+            return path
         if self.frames_dir and self.frames:
             self.frames_dir.mkdir(parents=True, exist_ok=True)
             (self.frames_dir / "frames.json").write_text(json.dumps({"n": len(self.frames), "frames": [_scrub(x) for x in self.frames]}, default=float, separators=(",", ":")))

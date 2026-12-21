@@ -13,6 +13,8 @@ import pickle
 import time
 from pathlib import Path
 
+from swarm.fsutil import replace_retry
+
 VERSION = 3
 # agent name -> attributes that must survive a restart
 AGENT_STATE = {
@@ -49,7 +51,7 @@ def save(ctx, engine, path: str | Path) -> Path:
     tmp = path.with_suffix(".tmp")
     with tmp.open("wb") as f:
         pickle.dump(blob, f, protocol=pickle.HIGHEST_PROTOCOL)
-    os.replace(tmp, path)
+    replace_retry(tmp, path)
     return path
 
 
