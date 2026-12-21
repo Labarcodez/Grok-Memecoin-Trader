@@ -22,3 +22,23 @@ def test_benched_sentinel_cannot_turn_a_hard_flag_into_a_pass():
     ok, reasons = Veronica.safety_gate({"hard_flags": ["rugcheck: freeze authority"]})
     assert not ok
     assert reasons == ["safety veto: rugcheck: freeze authority"]
+
+
+def test_redteam_veto_is_not_overridden_by_benched_advisor_reputation():
+    from types import SimpleNamespace
+
+    agent = object.__new__(Veronica)
+    agent.proposals = {"case-1": {"mint": "mint-1", "stop_pct": 0.3, "size_usd": 10.0}}
+    agent.ctx = SimpleNamespace(
+        records={"case-1": {}},
+        funnel={"st_redteam_in": 0, "vetoed": 0, "st_redteam_pass": 0},
+    )
+    sent = []
+    agent.say = lambda kind, payload, **kwargs: sent.append((kind, payload, kwargs))
+
+    agent._decide({"case": "case-1", "mint": "mint-1", "stance": "veto", "size_mult": 0.0,
+                   "reasons": ["unsafe liquidity"], "source": "rules"})
+
+    assert sent[0][1]["action"] == "skip"
+    assert agent.ctx.funnel["vetoed"] == 1
+    assert agent.ctx.funnel["st_redteam_pass"] == 0
