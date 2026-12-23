@@ -4,7 +4,7 @@
 (function () {
 'use strict';
 const ISLOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.protocol === 'file:';
-const REMOTE_STATE = 'https://raw.githubusercontent.com/Labarcodez/Grok-Memecoin-Trader/data/state.json';   // written by the swarm-live workflow
+const REMOTE_STATE = 'https://raw.githubusercontent.com/Labarcodez/Memecoin-SNIPER-SWARM/data/state.json';   // written by the swarm-live workflow
 const CFG = Object.assign({
   live: ISLOCAL ? ['data/state.json', REMOTE_STATE] : [REMOTE_STATE, 'data/state.json'],     // on your own machine your own run wins
   replay: 'data/replay/', pollMs: 6000, staleS: 1800,

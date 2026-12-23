@@ -16,18 +16,18 @@ if exist "%ROOT%\swarm\cli.py" goto have_code
 where git >nul 2>nul
 if errorlevel 1 goto no_git
 echo Cloning the repository into %ROOT% ...
-git clone https://github.com/Labarcodez/Grok-Memecoin-Trader "%ROOT%"
+git clone https://github.com/Labarcodez/Memecoin-SNIPER-SWARM "%ROOT%"
 if errorlevel 1 goto fail
 goto have_code
 
 :no_git
 echo Git was not found, so the code is downloaded as a zip instead.
 mkdir "%ROOT%" 2>nul
-curl.exe -L -o "%TEMP%\nightsniper.zip" https://github.com/Labarcodez/Grok-Memecoin-Trader/archive/refs/heads/main.zip
+curl.exe -L -o "%TEMP%\nightsniper.zip" https://github.com/Labarcodez/Memecoin-SNIPER-SWARM/archive/refs/heads/main.zip
 if errorlevel 1 goto fail
 tar -xf "%TEMP%\nightsniper.zip" -C "%TEMP%"
 if errorlevel 1 goto fail
-xcopy /E /I /Y "%TEMP%\Grok-Memecoin-Trader-main\*" "%ROOT%\" >nul
+xcopy /E /I /Y "%TEMP%\Memecoin-SNIPER-SWARM-main\*" "%ROOT%\" >nul
 if errorlevel 1 goto fail
 goto have_code
 
