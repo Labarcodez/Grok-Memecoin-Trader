@@ -368,6 +368,7 @@ function tickStatus() {
   const st = S.state, m = st.meta, k = st.desk || {}, f = m.feed || {}, now = Date.now() / 1000;
   const age = Math.max(0, now - m.generated_at), alive = age < 30;
   const bits = [h('span', { class: alive ? 'up' : 'dn', text: alive ? '● running · updated ' + Math.round(age) + 's ago' : '● NOT UPDATING for ' + F.dur(age) + ' (is the desk window open and the laptop awake?)' })];
+  if (m.errors && now - m.errors.t < 300) bits.push(h('span', { class: 'dn', text: 'DESK ERROR: ' + m.errors.last + ' (see data/errors.log)' }));
   if (f.mayhem_skipped != null) bits.push(h('span', { class: 'dim', text: F.n(f.mayhem_skipped) + ' Mayhem launches ignored' }));
   if (f.source) bits.push(h('span', { class: f.healthy ? '' : 'amb', text: 'feed: ' + (f.mode || f.source) + (f.launches_seen != null ? ' · ' + F.n(f.launches_seen) + ' launches seen' : '') }));
   let next;

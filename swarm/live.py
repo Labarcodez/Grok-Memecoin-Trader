@@ -19,6 +19,7 @@ from __future__ import annotations
 import heapq
 import itertools
 import time
+import traceback
 import zlib
 from collections import Counter
 
@@ -26,6 +27,7 @@ import numpy as np
 
 import swarm  # noqa: F401
 from mememl.live import features as LF
+from swarm import secrets
 from swarm.agents.evolve import SAMPLE_EVERY, SHADOW_MIN_P
 from swarm.market import BAR_COLS, TokenState
 
@@ -56,6 +58,7 @@ class LiveEngine:
         self.grad_checked: dict[str, float] = {}    # mint -> last DexScreener check (held positions)
         self._last_discover = 0.0
         self.stats = Counter()
+        self.error_log, self._logged = None, None        # where tracebacks go (set by the caller), the last one written
         ctx.schedule = self.schedule
         ctx._truth_fn = self._truth_fn
 
@@ -89,28 +92,49 @@ class LiveEngine:
             self.max_ohlcv = feed.candle_budget(self.base_ohlcv)
             self.max_label_fetch = feed.candle_budget(self.base_label_fetch) if self.max_ohlcv > self.base_ohlcv else self.base_label_fetch
         every = feed.discover_interval(self.discover_every) if hasattr(feed, "discover_interval") else self.discover_every
-        try:
-            if now - self._last_discover >= every:
-                self._discover(now)
-                self._last_discover = now
-            self._prepare(now)
-            self._shadow_step(now)
-            self._run_timers(now)
-            self._manage(now)
-            self._trench_step(now)
-            self._label_support(now)
-            for a in self.everyone:
-                a.on_tick(now)
-            ctx.bus.drain()
-            self._finish_cycle()
-            self._drop_old(now)
-        except Exception as e:  # noqa: BLE001 - a bad payload must never kill the loop; it is counted and shown on the dashboard
-            self.stats["step_errors"] += 1
-            self.stats["last_error"] = f"{type(e).__name__}: {e}"
-            if getattr(ctx, "raise_errors", False):
-                raise
+        if now - self._last_discover >= every and self._part("discover", self._discover, now):
+            self._last_discover = now
+        self._part("prepare", self._prepare, now)
+        self._shadow_step(now)
+        self._part("timers", self._run_timers, now)
+        self._part("positions", self._manage, now)
+        self._trench_step(now)
+        self._part("labels", self._label_support, now)
+        self._part("agents", self._tick_agents, now)
+        self._part("orders", self._finish_cycle)
+        self._part("cleanup", self._drop_old, now)
         self.stats["last_step_s"] = round(time.time() - t0, 1)
         return dict(self.stats)
+
+    def _part(self, name: str, fn, *a) -> bool:
+        """One part of a pass. A bad payload must never kill the loop, nor stop the parts after it (selling included): the failure is
+        counted, logged with its traceback and shown on the dashboard."""
+        try:
+            fn(*a)
+            return True
+        except Exception as e:  # noqa: BLE001
+            self._failed("step_errors", name, e)
+            if getattr(self.ctx, "raise_errors", False):
+                raise
+            return False
+
+    def _failed(self, counter: str, name: str, e: Exception) -> None:
+        self.stats[counter] += 1
+        self.stats["last_error"] = secrets.scrub(f"{name}: {type(e).__name__}: {e}")
+        self.stats["last_error_t"] = self.ctx.now()
+        if self.error_log is None or self.stats["last_error"] == self._logged:     # the same failure every pass is logged once
+            return
+        self._logged = self.stats["last_error"]
+        try:
+            with open(self.error_log, "a", encoding="utf-8") as f:
+                f.write(secrets.scrub(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {name}\n{''.join(traceback.format_exception(e))}\n"))
+        except OSError:
+            pass
+
+    def _tick_agents(self, now: float) -> None:
+        for a in self.everyone:
+            a.on_tick(now)
+        self.ctx.bus.drain()
 
     def _shadow_step(self, now: float) -> None:
         if self.shadow is None:
@@ -118,8 +142,7 @@ class LiveEngine:
         try:
             self.shadow.step(now)
         except Exception as e:  # noqa: BLE001 - a side experiment must never stop the desk
-            self.stats["shadow_errors"] += 1
-            self.stats["last_error"] = f"shadow {type(e).__name__}: {e}"
+            self._failed("shadow_errors", "shadow", e)
 
     def _trench_step(self, now: float) -> None:
         if self.trenches is None:
@@ -127,8 +150,7 @@ class LiveEngine:
         try:
             self.trenches.step(now)
         except Exception as e:  # noqa: BLE001 - counted and shown; the rest of the desk carries on
-            self.stats["trench_errors"] += 1
-            self.stats["last_error"] = f"trenches {type(e).__name__}: {e}"
+            self._failed("trench_errors", "trenches", e)
             if getattr(self.ctx, "raise_errors", False):
                 raise
 

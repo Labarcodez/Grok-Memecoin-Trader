@@ -215,9 +215,13 @@ def cmd_run(a) -> int:
     end = time.time() + a.minutes * 60 if a.minutes else float("inf")
     last_ck = time.time()
     print(f"paper desk running; {a.minutes or 'unlimited'} min; interval {a.interval}s; data feed: {feed_name}; data in {data}")
+    eng.error_log = data / "errors.log"
     try:
         while time.time() < end:
             st = eng.step()
+            if st.get("last_error_t"):
+                jarvis.errors = {"count": sum(st.get(k, 0) for k in ("step_errors", "trench_errors", "shadow_errors")),
+                                 "last": st["last_error"], "t": st["last_error_t"]}
             if hasattr(feed, "mode_label"):
                 jarvis.label = f"{base_label} · {feed.mode_label}"
             jarvis.write()

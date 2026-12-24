@@ -486,7 +486,8 @@ class HeliusFeed:
         if cur is None:
             return
         vt, vs, _rt, rs, complete = cur
-        if vt <= 0 or vs <= 0:
+        if vt <= 0 or vs <= 0:                                # migrated: the reserves are emptied, there is no price here
+            t.complete = t.complete or complete
             return
         with self._lock:
             if t.upd and t.upd[-1][1:4] == (vs, vt, rs):
@@ -590,8 +591,10 @@ class HeliusFeed:
         st = self._rpc_state(t.bc)
         if st:
             with self._lock:
-                t.upd.append((now, st[1], st[0], st[3], st[4]))
-                t.last_rs, t.complete = st[3], st[4]
+                if st[0] > 0 and st[1] > 0:
+                    t.upd.append((now, st[1], st[0], st[3], st[4]))
+                    t.last_rs = st[3]
+                t.complete = st[4]                            # a migrated curve reads all zeros: keep the last real price
         self._subscribe(t)
 
     def mint_transfer_fee(self, mint: str) -> float | None:

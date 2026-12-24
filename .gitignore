@@ -22,3 +22,6 @@ data/helius_usage.json
 data/pretrain/
 data/shadow_scalp.jsonl
 data/shadow_scalp_state.json
+data/trench_data.jsonl*
+data/trench_state.json
+data/errors.log

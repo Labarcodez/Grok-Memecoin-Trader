@@ -302,3 +302,37 @@ def test_a_held_coin_stays_subscribed(feed):
         feed._by_mint["M"] = t
     feed.keep(["M", "unknown"])
     assert t.watch_until > feed._now()
+
+
+def test_a_migrated_coin_cannot_stop_the_desk(feed, monkeypatch):
+    """A migrated curve reads all zeros. Re-reading a held one stored those zeros as a price, and every later pass then divided by zero."""
+    acked_token(feed)
+    pool, mint = H.b58encode(BC), H.b58encode(MINT)
+    feed.clk.t = 1_800_000_000 + feed.track_s + 1
+    feed._housekeep(feed.clk.t)
+    monkeypatch.setattr(feed, "_rpc_state", lambda bc: (0, 0, 0, 0, True))
+    for _ in range(2):
+        feed.keep([mint])                                    # held: re-subscribes and takes the current state once
+        assert feed.snapshots([pool])[pool]["price_usd"] > 0 and feed.candles(pool)
+        (row,) = feed.states()
+        assert row["complete"] and row["price"] > 0          # the last real price, flagged as migrated
+
+
+def test_one_failing_part_does_not_stop_the_selling(tmp_path, monkeypatch):
+    from swarm.desk import BAR_ORDER, build_desk
+    from swarm.live import LiveEngine
+    ctx = build_desk(mode="live", data_dir=tmp_path, sol_usd=60.0)
+    eng = LiveEngine(ctx, FakeGecko(), BAR_ORDER)
+    ran = []
+    eng.trenches = SimpleNamespace(step=lambda now: ran.append(now))
+
+    def broken(now):
+        raise ZeroDivisionError(f"division by zero near ?api-key={KEY}")
+
+    monkeypatch.setattr(eng, "_manage", broken)
+    eng.error_log = tmp_path / "errors.log"
+    eng.step()
+    eng.step()
+    assert len(ran) == 2 and eng.stats["step_errors"] == 2 and eng.stats["last_error"].startswith("positions: ZeroDivisionError")
+    log = (tmp_path / "errors.log").read_text()
+    assert "Traceback" in log and log.count(" positions\n") == 1 and KEY not in log and KEY not in eng.stats["last_error"]

@@ -62,6 +62,7 @@ class Jarvis(Agent):
         self.state_path = Path(state_path) if state_path else None
         self.frames_dir = Path(frames_dir) if frames_dir else None
         self.frame_every_s, self.every_s, self.label = frame_every_s, every_s, label
+        self.errors: dict | None = None                  # the desk loop's latest failure, for the dashboard
         self._next_write = 0.0
         self._next_frame = 0.0
         self._next_digest = 0.0
@@ -400,7 +401,7 @@ class Jarvis(Agent):
         snap = {
             "meta": {"mode": ctx.mode, "label": self.label, "sim_time": now, "generated_at": time.time(), "policy_version": ctx.policy.version,
                      "paper_only": True, "sol_usd_assumed": sol, "started": self.t_first, "schema": 3, "profile": ctx.policy.policy.get("profile"),
-                     "flags": dict(ctx.flags), "feed": self._feed_status()},
+                     "flags": dict(ctx.flags), "feed": self._feed_status(), "errors": self.errors},
             "balance": {"equity_usd": _f(eq, 2), "start_usd": br.start_usd, "cash_usd": _f(br.cash, 2), "open_value_usd": _f(eq - br.cash, 2),
                         "pnl_usd": _f(eq - br.start_usd, 2), "pnl_pct": _f(eq / br.start_usd - 1, 4), "multiple": _f(eq / br.start_usd, 3),
                         "n_trades": len(br.closed), "wins": wins, "losses": len(br.closed) - wins,
