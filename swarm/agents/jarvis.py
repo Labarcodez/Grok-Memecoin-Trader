@@ -74,6 +74,7 @@ class Jarvis(Agent):
         self.fills: deque = deque(maxlen=200)
         self.equity_series: list[list] = []
         self.banners: deque = deque(maxlen=12)
+        self.shadow = None                                # optional forward paper test (swarm/shadow.py)
         self.mkt_counts = Counter()
         self.t_first: float | None = None
         self.frames: list[dict] = []
@@ -388,6 +389,7 @@ class Jarvis(Agent):
             "paths": list(self.trade_paths.values())[-40:],
             "network": self._network(),
             "model_lab": self._lab(),
+            "shadow": self.shadow.summary() if self.shadow is not None else None,
             "digests": list(self.digests)[:12],
             "funnel_raw": dict(f),
             "market": {"tokens_in_memory": len(ctx.market.tokens), "launches_seen": self.mkt_counts["launches"]},

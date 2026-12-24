@@ -1,0 +1,54 @@
+{
+ "task": "binary",
+ "features": [
+  "n_bars",
+  "minutes_since_last_bar",
+  "vol_total",
+  "vol_last",
+  "vol_prev",
+  "vol_accel",
+  "ret_total",
+  "ret_last",
+  "ret_max_up",
+  "drawdown_from_high",
+  "range_mean",
+  "mcap_last",
+  "mcap_growth",
+  "curve_last",
+  "curve_first",
+  "curve_slope",
+  "curve_over100"
+ ],
+ "threshold": 0.4516727144439532,
+ "T_seconds": 60,
+ "exit_rule": {
+  "trail_pullback": 0.15,
+  "hard_stop": 0.1,
+  "curve_exit_pct": 80.0,
+  "max_hold_min": 10,
+  "dead_tape_min": 4,
+  "take_profit": 1.1
+ },
+ "offline": {
+  "val": {
+   "picks": 108,
+   "mean_net": 0.0985,
+   "ci95": [
+    -0.0402,
+    0.2931
+   ],
+   "mean_without_best_3": -0.0039,
+   "buy_everything_mean_net": -0.0779
+  },
+  "test": {
+   "picks": 86,
+   "mean_net": 0.0638,
+   "ci95": [
+    -0.017,
+    0.1451
+   ],
+   "mean_without_best_3": 0.0294,
+   "buy_everything_mean_net": -0.0805
+  }
+ }
+}

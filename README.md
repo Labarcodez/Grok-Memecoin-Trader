@@ -27,6 +27,36 @@ Caveats on the replay: it is one 85-hour block (2026-07-11 to 2026-07-14) that i
 
 ---
 
+## Shadow paper test: the 1-minute quick sell
+
+A second search (23 Dec 2026) tried 12,600 selling rules, retrained profit models with the other agents' signals (copycats, crowding, tape anomaly, creator history, recent graduation rate) and looked at trading after graduation. Almost everything still lost after costs:
+
+| What was tried | Result |
+|---|---|
+| 12,600 exit rules x 21 buy filters at 2 and 5 minutes | no dependable profit; the few positive combinations were small samples with intervals far below zero |
+| Profit models fed the other agents' signals | ranking improves very slightly; the top picks still lose |
+| Trading after graduation | pools are often drained to a few dollars; on pools with at least $5,000 the two candidates lost 4% and 11% on test days |
+| Decide at 1 minute, sell quickly | **positive on test days**, see below |
+
+The survivor decides 60 s after launch, fills a minute later and sells at +10%, -10%, a 15% pullback, 80% curve or after 10 minutes.
+
+| Test days (2026-07-11 onward) | picks | mean net | 95% interval | without the best 3 |
+|---|---|---|---|---|
+| research bars | 86 | +6.4% | -1.7% to +14.5% | +2.9% |
+| the live code path | 92 | +4.4% | -2.9% to +11.9% | +1.6% |
+| buying every eligible launch | 9,251 | about -8% | | |
+
+**This is not a proven edge.** It was the best of hundreds of setups, its interval includes zero, it lost 11% per trade on one training day when trained on less data, and it disappears if fills are 2 minutes late or each side is 3% worse. MEV and competition from other bots are not modelled. So the desk does not trade it. With the Helius feed, `swarm/shadow.py` records what it would have done to `data/shadow_scalp.jsonl`, apart from the $200 balance; the Evidence tab and `python -m swarm.cli status` show the running result. It needs 300 closed paper trades before it means anything. Retrain with `python ml/scripts/train_scalp.py` (needs the corpus).
+
+## Two live-feed fixes (23 Dec 2026)
+
+Comparing what the models saw live with what they were trained on showed two mismatches in the Helius feed:
+
+- **Mayhem launches were not being blocked.** The desk has a hard veto for them (their curve does not follow the standard pricing, and no return statistic covers them), but the live feed never set the flag, so the veto never fired and the learner trained on them. In samples they were 70-80% of launches. The flag is now read from the launch event (it matched the on-chain account on 77 of 77 launches).
+- **The first bar counted the launch-second buys.** The training bars start at the first trade after launch; the live bar started at the untouched launch price and counted the creator's own buy as volume, which inflated first-minute returns, price range and volume. Bar 0 now skips the launch second.
+
+Labels the learner collected before these fixes include Mayhem launches.
+
 ## Run it
 
 ```bash

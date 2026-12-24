@@ -142,6 +142,7 @@ def cmd_doctor(a) -> int:
 
 
 def cmd_run(a) -> int:
+    import swarm
     from swarm import checkpoint
     from swarm.desk import BAR_ORDER, build_desk
     from swarm.live import LiveEngine
@@ -164,6 +165,11 @@ def cmd_run(a) -> int:
         if info:
             print("resumed:", info if "error" not in info else f"checkpoint unreadable ({info['error']}), starting fresh")
     jarvis = ctx.agents["J.A.R.V.I.S"]
+    scalp = swarm.ML / "models" / "scalp_T60"
+    if feed_name == "helius" and (scalp / "model.txt").exists():       # needs exact launch-second bars
+        from swarm.shadow import ShadowScalp
+        eng.shadow = jarvis.shadow = ShadowScalp(eng, scalp, data)
+        print("shadow paper test on: 1-minute quick sell (recorded apart from the desk's balance)")
     if hasattr(feed, "status"):
         jarvis.feed_status_fn = feed.status
     base_label = "LIVE · paper"
@@ -247,6 +253,10 @@ def cmd_status(a) -> int:
     print(f"{m.get('label')} | updated {when} | policy {m.get('policy_version')}")
     print(f"balance ${b.get('equity_usd', 0):,.2f} from ${b.get('start_usd', 0):,.2f}  ({b.get('wins', 0)}W/{b.get('losses', 0)}L)")
     print(f"edge verdict: {e.get('status')} - {'; '.join(e.get('reasons', []))}")
+    sh = s.get("shadow")
+    if sh:
+        avg = "n/a" if sh["mean_net"] is None else f"{sh['mean_net']:+.1%}"
+        print(f"shadow test ({sh['name']}): {sh['trades']} closed, {sh['open']} open, mean {avg} - {sh['verdict']}")
     return 0
 
 

@@ -52,6 +52,7 @@ MINT_AUTHORITY = "TSLvdd1pWpHVjahSpsvCXUbgwsL3JAcvokwaKt1eokM"          # signs 
 CREATE_DISC = bytes.fromhex("1b72a94ddeeb6376")                           # Anchor event discriminators (8 bytes)
 TRADE_DISC = bytes.fromhex("bddb7fd34ee661ee")
 STD_VT, STD_VS = 1_073_000_000_000_000, 30_000_000_000                    # standard initial virtual reserves (raw token units, lamports)
+LAUNCH_GAP_S = 1.0          # trades in the launch second (the creator's own buy and bundled snipes) precede the training data's first bar
 CREDITS_PER_MB = 20.0                                                     # 2 credits per 0.1 MB, uncompressed
 WS_HOST = "mainnet.helius-rpc.com"
 SLICE = {"offset": 0, "length": 49}                                       # discriminator + 5 u64 + complete flag
@@ -90,7 +91,11 @@ def parse_create(b: bytes) -> dict | None:
         _uri, o = _rstr(b, o)
         mint, bc = b58encode(b[o:o + 32]), b58encode(b[o + 32:o + 64])
         ts, vt, vs, rt, sup = struct.unpack_from("<qQQQQ", b, o + 128)
-        return {"mint": mint, "bc": bc, "name": _clean(name, 64), "symbol": _clean(sym, 32), "ts": ts, "vt": vt, "vs": vs, "rt": rt, "supply": sup}
+        # after those: token program (32 bytes), then the Mayhem-mode flag. Mayhem curves move their virtual SOL reserve, so their
+        # prices are not comparable with a standard curve even though they start on the standard reserves.
+        mayhem = int(b[o + 200] != 0) if len(b) > o + 200 else None
+        return {"mint": mint, "bc": bc, "name": _clean(name, 64), "symbol": _clean(sym, 32), "ts": ts, "vt": vt, "vs": vs, "rt": rt, "supply": sup,
+                "is_mayhem": mayhem}
     except (struct.error, ValueError, IndexError):
         return None
 
@@ -123,12 +128,13 @@ def price_sol(vs: int, vt: int) -> float:
 
 # ---- state per token ------------------------------------------------------------------------------------------------
 class _Tok:
-    __slots__ = ("mint", "bc", "symbol", "name", "created_ts", "p0", "upd", "sid", "watch_until", "subscribed", "t_seen", "extended", "last_rs", "complete")
+    __slots__ = ("mint", "bc", "symbol", "name", "created_ts", "p0", "upd", "sid", "watch_until", "subscribed", "t_seen", "extended", "last_rs", "complete", "is_mayhem")
 
     def __init__(self, c: dict, created_ts: float, t_seen: float, track_s: float):
         self.mint, self.bc, self.symbol, self.name = c["mint"], c["bc"], c["symbol"] or "?", c["name"] or c["symbol"] or "?"
         self.created_ts, self.t_seen = created_ts, t_seen
         self.p0 = price_sol(c["vs"], c["vt"])
+        self.is_mayhem = c.get("is_mayhem")
         self.upd: list[tuple] = []                  # (t, virtual_sol, virtual_token, real_sol, complete), in arrival order
         self.sid: int | None = None
         self.subscribed = False
@@ -505,7 +511,7 @@ class HeliusFeed:
             mints, self._pending = [p["mint"] for p in self._pending], []
             toks = [self._by_mint[m] for m in mints if m in self._by_mint]
         return [{"token": t.mint, "pool": t.bc, "symbol": t.symbol, "token_name": t.name, "created_ts": float(t.created_ts),
-                 "dex": "pump-fun", "quote": SOL_MINT, "exact_bars": True, "sol_usd": self.sol_usd} for t in toks]
+                 "dex": "pump-fun", "quote": SOL_MINT, "exact_bars": True, "sol_usd": self.sol_usd, "is_mayhem": t.is_mayhem} for t in toks]
 
     def knows(self, pool: str) -> bool:
         return pool in self._by_bc
@@ -515,6 +521,13 @@ class HeliusFeed:
 
     def exact_anchor(self, pool: str) -> bool:
         return pool in self._by_bc
+
+    def watch(self, pool: str, until: float) -> None:
+        """Keep a token's curve subscribed until ``until`` (a paper test needs its bars past the normal watch window)."""
+        with self._lock:
+            t = self._by_bc.get(pool)
+            if t is not None:
+                t.watch_until = max(t.watch_until, until)
 
     def _want(self, t: _Tok, now: float) -> None:
         """A held / pending position needs live data past the normal watch window: re-subscribe and take the current state once."""
@@ -574,7 +587,11 @@ class HeliusFeed:
 
     def candles(self, pool: str) -> list[list[float]]:
         """Minute candles ANCHORED ON THE LAUNCH SECOND: [ts, o, h, l, c, volume_usd] with ts = created_ts + 60k. The open is the previous
-        close (the launch price for bar 0); the volume is the sum of |change in real SOL reserves| over the notifications in the bar."""
+        close; the volume is the sum of |change in real SOL reserves| over the notifications in the bar.
+
+        Like the training bars, bar 0 starts at the first trade after ``LAUNCH_GAP_S``: what happened in the launch second only sets
+        the reserves to measure from. Counting it (the launch price as the open, the creator's buy as volume) made live first-minute
+        returns, ranges and volume far larger than anything the models were trained on."""
         t, sol = self._by_bc.get(pool), self.sol_usd
         if t is None or not sol:
             return []
@@ -585,12 +602,18 @@ class HeliusFeed:
         for ts, vs, vt, rs, _c in upd:
             k = max(0, int((ts - t.created_ts) // 60))
             p = price_sol(vs, vt)
+            if ts - t.created_ts < LAUNCH_GAP_S:
+                prev_p, prev_rs = p, rs
+                continue
             b = bars.get(k)
             if b is None:
-                b = bars[k] = [prev_p, prev_p, prev_p, prev_p, 0.0]
+                o = prev_p if bars else p
+                b = bars[k] = [o, o, o, o, 0.0]
             b[1], b[2], b[3] = max(b[1], p), min(b[2], p), p
             b[4] += abs(rs - prev_rs) / 1e9
             prev_p, prev_rs = p, rs
+        if not bars and upd:                          # nothing traded after the launch second: one flat, empty bar
+            bars[0] = [prev_p, prev_p, prev_p, prev_p, 0.0]
         return [[float(t.created_ts + 60 * k), o * sol, h * sol, lo * sol, c * sol, v * sol] for k, (o, h, lo, c, v) in sorted(bars.items())]
 
     # ---- reporting ---------------------------------------------------------------------------------------------------------
@@ -640,6 +663,9 @@ class FallbackFeed:
 
     def discover_interval(self, default: float) -> float:
         return default if self._use_gecko() else 2.0
+
+    def watch(self, pool: str, until: float) -> None:
+        self.primary.watch(pool, until)
 
     def candle_budget(self, default: int) -> int:
         return max(default, 200) if self.primary.healthy else default

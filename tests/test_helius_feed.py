@@ -16,13 +16,13 @@ BC = bytes(range(101, 133))
 USER = bytes(range(201, 233))
 
 
-def create_event(mint=MINT, bc=BC, name="Test Coin", symbol="TST", ts=1_800_000_000, vt=H.STD_VT, vs=H.STD_VS):
+def create_event(mint=MINT, bc=BC, name="Test Coin", symbol="TST", ts=1_800_000_000, vt=H.STD_VT, vs=H.STD_VS, mayhem=False):
     b = H.CREATE_DISC
     for s in (name, symbol, "https://example.invalid/x.json"):
         e = s.encode()
         b += struct.pack("<I", len(e)) + e
     b += mint + bc + USER + USER + struct.pack("<qQQQQ", ts, vt, vs, 793_100_000_000_000, 1_000_000_000_000_000)
-    return b + b"\0" * 20
+    return b + USER + bytes([mayhem, 0]) + b"\0" * 20          # token program, Mayhem flag, cashback flag, padding
 
 
 def trade_event(mint=MINT, sol=1_000_000_000, tok=10_000_000_000, buy=True, ts=1_800_000_000, vs=31_000_000_000, vt=1_040_000_000_000_000, rs=1_000_000_000):
@@ -86,6 +86,14 @@ def test_decoders():
     assert H.price_sol(H.STD_VS, H.STD_VT) == pytest.approx(2.796e-8, rel=1e-3)      # the launch price of every standard pump.fun token
 
 
+def test_mayhem_flag_is_read_from_the_launch_event(feed):
+    """Mayhem launches start on the standard reserves, so only the flag tells them apart; the live desk vetoes on it."""
+    assert H.parse_create(create_event())["is_mayhem"] == 0 and H.parse_create(create_event(mayhem=True))["is_mayhem"] == 1
+    assert H.parse_create(create_event(mayhem=True)[:-30])["is_mayhem"] is None           # truncated payload: unknown, not "no"
+    acked_token(feed, mayhem=True)
+    assert feed.new_pump_pools()[0]["is_mayhem"] == 1
+
+
 def test_launch_is_discovered_and_curve_subscribed(feed):
     sub = acked_token(feed)
     assert sub["params"][0] == H.b58encode(BC) and sub["params"][1]["dataSlice"] == H.SLICE and sub["params"][1]["commitment"] == "confirmed"
@@ -107,7 +115,7 @@ def test_ignores_failed_nonstandard_and_truncated(feed):
 def test_candles_are_cut_on_the_launch_second_with_gross_volume(feed):
     acked_token(feed)
     pool = H.b58encode(BC)
-    p0 = H.price_sol(H.STD_VS, H.STD_VT)
+    assert [row[5] for row in feed.candles(pool)] == [0.0]                               # only the creator's buy so far: flat, no volume
     # (seconds after launch, virtual SOL, virtual tokens, real SOL lamports)
     for dt, vs, vt, rs in [(10, 31_500_000_000, 1_020_000_000_000_000, 1_500_000_000), (40, 31_200_000_000, 1_030_000_000_000_000, 1_200_000_000),
                            (70, 33_000_000_000, 975_000_000_000_000, 3_000_000_000)]:
@@ -116,8 +124,9 @@ def test_candles_are_cut_on_the_launch_second_with_gross_volume(feed):
     c = feed.candles(pool)
     assert [row[0] for row in c] == [1_800_000_000.0, 1_800_000_060.0]                   # ts = launch + 60 k, not a wall-clock minute
     sol = 60.0
-    # bar 0: launch (dev buy to 1.0 SOL) -> +0.5 buy -> -0.3 sell ; volume = 1.0 + 0.5 + 0.3 SOL
-    assert c[0][5] == pytest.approx(1.8 * sol) and c[0][1] == pytest.approx(p0 * sol)
+    # bar 0 starts after the launch second, as in training: the creator's buy (to 1.0 SOL) is the starting point, then +0.5 and -0.3
+    first = H.price_sol(31_500_000_000, 1_020_000_000_000_000)
+    assert c[0][5] == pytest.approx(0.8 * sol) and c[0][1] == pytest.approx(first * sol)
     assert c[0][2] >= c[0][4] and c[0][3] <= c[0][1] and c[0][2] == pytest.approx(H.price_sol(31_500_000_000, 1_020_000_000_000_000) * sol)
     assert c[1][1] == pytest.approx(c[0][4]) and c[1][5] == pytest.approx(1.8 * sol)     # open = previous close; |3.0 - 1.2| SOL
     snap = feed.snapshots([pool])[pool]

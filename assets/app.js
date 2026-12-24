@@ -537,6 +537,16 @@ function tabEvidence(body) {
   const offline = h('div', null, h('div', { class: 'scroll', style: 'max-height:180px' }, rankTbl),
     h('div', { class: 'note', style: 'margin:8px 0', text: 'Ranking works: the models really do find the launches that graduate. Trading it does not: every selection below loses after fees, tips, price impact and the 60-second delay.' }),
     h('div', { class: 'scroll', style: 'max-height:210px' }, tradeTbl));
+  const sh = st.shadow;
+  if (sh) {
+    const off = sh.offline_test || {};
+    body.appendChild(panel('Shadow paper test: ' + sh.name, 'runs beside the desk and never touches its balance', h('div', null,
+      h('div', { class: 'kpi' }, kpi('Closed', F.n(sh.trades)), kpi('Open', F.n(sh.open)), kpi('Mean return', sh.mean_net == null ? '–' : F.pct(sh.mean_net), sh.mean_net < 0 ? 'dn' : ''),
+        kpi('Without best 3', sh.mean_without_best_3 == null ? '–' : F.pct(sh.mean_without_best_3)), kpi('Win rate', sh.win_rate == null ? '–' : F.pct0(sh.win_rate)),
+        kpi('Scored', F.n(sh.scored)), kpi('Lost', F.n(sh.lost))),
+      h('div', { class: 'note', style: 'margin-top:8px', text: 'Verdict: ' + sh.verdict + (off.picks ? `. On historical test days: ${off.picks} picks, mean ${(100 * off.mean_net).toFixed(1)}%, range ${(100 * off.ci95[0]).toFixed(1)}% to ${(100 * off.ci95[1]).toFixed(1)}%. It was the best of hundreds of setups tried, so expect live results to be worse.` : '') }))));
+    body.appendChild(h('div', { style: 'height:12px' }));
+  }
   body.appendChild(h('div', { class: 'grid g2' },
     panel("Is there an edge? W.A.R.D.E.N's verdict: " + (e.status || 'collecting').toUpperCase(), 'the swarm benches itself when the interval is proven negative', verdict),
     panel('Offline evaluation', off.source || 'from the ML repo', offline)));

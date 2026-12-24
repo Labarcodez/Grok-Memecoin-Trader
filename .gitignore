@@ -18,3 +18,5 @@ data/bus.jsonl
 data/checkpoint.pkl
 data/helius_usage.json
 data/pretrain/
+data/shadow_scalp.jsonl
+data/shadow_scalp_state.json

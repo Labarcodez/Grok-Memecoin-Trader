@@ -157,7 +157,7 @@ def adapt_one(T: int, log_path: Path) -> dict:
     res_text = new.model_to_string()
     if old_res is not None and old_res.exists():
         res_text = merge_boosters(old_res.read_text(), res_text)
-    (mdir / "residual.txt").write_text(res_text)
+    (mdir / "residual.txt").write_text(res_text, newline="\n")  # LightGBM aborts on CRLF model files
     meta = json.loads((mdir / "bundle.json").read_text())
     # Keep the gate's selectivity: the threshold lives in calibrated-probability space, which just changed. Match the share
     # of FIT+CAL launches the champion-as-shipped passed with the old threshold.

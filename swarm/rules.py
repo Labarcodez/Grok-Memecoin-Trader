@@ -15,6 +15,8 @@ from mememl import config as C
 def exit_reason(rule: dict, *, price: float, peak: float, entry_price: float, curve: float, end_s: float, entry_s: float) -> str | None:
     if curve >= rule["curve_exit_pct"]:
         return "curve_exit"
+    if rule.get("take_profit") and price >= entry_price * rule["take_profit"]:     # off in the desk's policy; the shadow test uses it
+        return "take_profit"
     if price <= peak * (1 - rule["trail_pullback"]):
         return "trail_stop"
     if price <= entry_price * (1 - rule["hard_stop"]):
