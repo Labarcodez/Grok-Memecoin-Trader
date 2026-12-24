@@ -40,6 +40,8 @@ class Warden(Agent):
         cl = self.ctx.broker.closed
         for c in cl[self._seen_closed:]:
             meta = c.get("meta") or {}
+            if meta.get("lane") == "trench":     # the trench desk keeps its own score; this monitor judges the model strategy
+                continue
             self.trades.append({"case": c["case"], "ret": c["ret_net"], "pnl": c["pnl_usd"], "cost": c["cost_usd"], "reason": c["reason"],
                                 "hold_s": c["hold_s"], "creator": str(meta.get("creator_id")), "t": c["closed_t"]})
         if len(cl) > self._seen_closed:

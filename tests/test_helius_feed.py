@@ -87,11 +87,11 @@ def test_decoders():
 
 
 def test_mayhem_flag_is_read_from_the_launch_event(feed):
-    """Mayhem launches start on the standard reserves, so only the flag tells them apart; the live desk vetoes on it."""
+    """Mayhem launches start on the standard reserves, so only the flag tells them apart; the feed drops them on it."""
     assert H.parse_create(create_event())["is_mayhem"] == 0 and H.parse_create(create_event(mayhem=True))["is_mayhem"] == 1
     assert H.parse_create(create_event(mayhem=True)[:-30])["is_mayhem"] is None           # truncated payload: unknown, not "no"
-    acked_token(feed, mayhem=True)
-    assert feed.new_pump_pools()[0]["is_mayhem"] == 1
+    feed.handle(logs_msg([create_event(mayhem=True)]))     # Mayhem: not tracked, not subscribed, never offered
+    assert feed.new_pump_pools() == [] and not [m for m in feed.sent if m["method"] == "accountSubscribe"]
 
 
 def test_launch_is_discovered_and_curve_subscribed(feed):

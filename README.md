@@ -27,6 +27,67 @@ Caveats on the replay: it is one 85-hour block (2026-07-11 to 2026-07-14) that i
 
 ---
 
+## The trench desk: new, almost migrated and migrated coins (pump.fun, Bonk, StonkFun, Bags)
+
+`run` also paper-trades all three stages with **no hand-written entry rules** (`swarm/trenches.py`; needs the Helius feed).
+
+| Stage | When a coin is looked at |
+|---|---|
+| New pairs | 30 s and 120 s after launch, while under 60% of the curve |
+| Almost migrated | when the curve reaches 60%, then 85% |
+| Migrated | on arrival, then 10 and 30 minutes later |
+
+pump.fun is streamed from the chain. **Bonk (letsbonk.fun), StonkFun and Bags** are polled from GeckoTerminal and Jupiter
+(`swarm/providers/launchpads.py`, no key), so they are noticed tens of seconds late and priced a few seconds behind; they launch far
+less often than pump.fun. Their paper fills assume 1% per side for launchpad and pool fees, plus the coin's own Token-2022 transfer
+fee where it has one, and use half the reported liquidity for price impact.
+
+For every such moment the desk simulates what a buy would have earned under three selling styles (scalp, swing, runner), whether or
+not it bought, and trains one small model per stage and style on those results. Safety flags, copycat names and volume are inputs to
+those models, not vetoes. It buys the best fifth of what it has recently seen (at most one per stage every 3 minutes,
+`--trench-every MIN`, `0` = off) at the $5 minimum, and only sizes up once a model says a stage and style beats costs.
+
+### What they learned from past coins
+
+The desk no longer starts from nothing. `swarm/trench_models/` holds small models trained on 135,000 past pump.fun launches (July 2026,
+no Mayhem coins), using the same measurements as the live desk. The live learner starts by believing them and corrects itself from
+what it sees. On days held back from training, replaying the desk's own buying logic, mean simulated return per $5 buy was:
+
+| Stage | Without history | With history | Every coin |
+|---|---|---|---|
+| New pairs | -10.2% | -9.9% | -11.3% |
+| Almost migrated | -17.4% | -15.1% | -20.4% |
+| Migrated | -14.0% | -10.5% | -10.5% |
+
+**All still lose.** The differences between the first two columns are within the uncertainty. The ratings do separate coins (almost
+migrated, best-rated fifth: -7% against -20% for all), but not by enough to cover costs. About 7 points of every $5 round trip are
+the assumed fixed priority fee (0.003 SOL per side). These days have been used by earlier tests here, and past prices are one-minute
+bars, so forward paper trading is the only fresh evidence.
+
+Every candidate the running desk scores is appended to `data/trench_data.jsonl` with its eventual result. To retrain with it:
+
+```
+pip install duckdb pandas
+python -m swarm.tools.train_trenches --corpus ../corpus --live data/trench_data.jsonl
+```
+
+Read this before believing a number on that panel:
+
+* Buys are **expected to lose** on current evidence. No edge is claimed.
+* Paper fills use a 5 s delay with fees and price impact. Real sniping adds failed transactions and faster bots, so live results would
+  be worse.
+* **Mayhem-mode coins are not scanned or traded at all**: they are dropped from the feed, at launch and at migration. (Their trades
+  did not follow the curve price, up to about 45% off, so a paper fill would be made up.)
+* For pump.fun, "almost migrated" and "migrated" only cover coins the desk saw launch, plus migrations announced while it runs.
+* Trench trades use the same paper balance but are kept out of the model strategy's edge monitor.
+
+## The AI reviewer (optional)
+
+One model call can review each buy with what the agents found. On the model strategy it may only shrink or veto. On trench buys it
+runs in the background, its verdict is only recorded and scored against the outcome, and every 20 closed trades it rewrites a short
+playbook it reads next time. For Claude: `pip install anthropic`, then put `SWARM_LLM_MODEL=claude-opus-5-6` and
+`ANTHROPIC_API_KEY=...` in a local `llm.env` (git-ignored) in the folder the desk runs from. It is billed by Anthropic per call.
+
 ## Shadow paper test: the 1-minute quick sell
 
 A second search (23 Dec 2026) tried 12,600 selling rules, retrained profit models with the other agents' signals (copycats, crowding, tape anomaly, creator history, recent graduation rate) and looked at trading after graduation. Almost everything still lost after costs:

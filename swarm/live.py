@@ -45,6 +45,7 @@ class LiveEngine:
         self.curve_map = LF.load_curve_map()
         self.heap: list = []
         self.shadow = None                          # optional forward paper test (swarm/shadow.py); never touches the desk
+        self.trenches = None                        # optional three-stage paper trader (swarm/trenches.py)
         self.seq = itertools.count()
         self.pool_of: dict[str, str] = {}           # mint -> pool address
         self.exact_ts: dict[str, float] = {}        # mint -> exact creation time (bars are anchored on the minute before it)
@@ -96,6 +97,7 @@ class LiveEngine:
             self._shadow_step(now)
             self._run_timers(now)
             self._manage(now)
+            self._trench_step(now)
             self._label_support(now)
             for a in self.everyone:
                 a.on_tick(now)
@@ -119,6 +121,17 @@ class LiveEngine:
             self.stats["shadow_errors"] += 1
             self.stats["last_error"] = f"shadow {type(e).__name__}: {e}"
 
+    def _trench_step(self, now: float) -> None:
+        if self.trenches is None:
+            return
+        try:
+            self.trenches.step(now)
+        except Exception as e:  # noqa: BLE001 - counted and shown; the rest of the desk carries on
+            self.stats["trench_errors"] += 1
+            self.stats["last_error"] = f"trenches {type(e).__name__}: {e}"
+            if getattr(self.ctx, "raise_errors", False):
+                raise
+
     # ---- 1. discovery --------------------------------------------------------------------------------
     def _discover(self, now: float) -> None:
         ctx = self.ctx
@@ -138,7 +151,8 @@ class LiveEngine:
             # GeckoTerminal candles sit on wall-clock minutes (anchor = the minute before launch, see mememl.live.features); the on-chain
             # feed cuts its candles on the launch second itself, like the training bars
             anchor = float(p["created_ts"]) if exact else float(int(p["created_ts"] // 60 * 60))
-            meta = {"is_mayhem": p.get("is_mayhem"),       # known on the on-chain feed only; S.E.N.T.I.N.E.L vetoes Mayhem "creator_id": None, "creator_past_tokens": None, "creator_past_rugs": None,
+            meta = {"is_mayhem": p.get("is_mayhem"),       # on-chain feed only
+                    "creator_id": None, "creator_past_tokens": None, "creator_past_rugs": None,
                     "initial_buy_sol": None, "dev_buy_pct": None, "pool": p["pool"], "created_exact_ts": p["created_ts"],
                     "discovered_lag_s": round(age, 1)}
             cols = {c: np.empty(0) for c in BAR_COLS}

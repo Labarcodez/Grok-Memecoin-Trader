@@ -60,7 +60,7 @@ def load_local_env(extra_dirs: list[Path] | None = None) -> list[str]:
     dirs = [Path.cwd(), here] + list(extra_dirs or [])
     seen, used = set(), []
     for d in dirs:
-        for name in ("helius.env", ".env"):
+        for name in ("helius.env", "llm.env", ".env"):
             p = (d / name).resolve()
             if p in seen or not p.is_file():
                 continue

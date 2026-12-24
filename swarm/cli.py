@@ -21,7 +21,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _llm():
+    from swarm import secrets
     from swarm.llm import LLM
+    for var in ("ANTHROPIC_API_KEY", "XAI_API_KEY", "SWARM_LLM_API_KEY"):
+        secrets.register(os.environ.get(var))
     return LLM.from_env()
 
 
@@ -104,7 +107,7 @@ def cmd_doctor(a) -> int:
     pol = ROOT / "data" / "policy.json"
     line("policy file", True, "defaults" if not pol.exists() else str(pol))
     llm = _llm()
-    line("LLM layer", True, "enabled (" + llm.model + ")" if llm.enabled else "off (rules-only; set SWARM_LLM_MODEL and XAI_API_KEY to enable)")
+    line("LLM layer", True, "enabled (" + llm.model + ")" if llm.enabled else "off (rules-only; see swarm/llm.py: put SWARM_LLM_MODEL and a key in llm.env to enable)")
     from swarm.providers.live import LiveFeed
     feed = LiveFeed()
     try:
@@ -141,11 +144,26 @@ def cmd_doctor(a) -> int:
     return 0 if ok else 1
 
 
+def _keep_running_when_clicked() -> None:
+    """Windows pauses a program while text is selected in its console window, so one stray click froze the desk. Turn that off."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        handle, mode = k.GetStdHandle(-10), ctypes.c_uint32()
+        if k.GetConsoleMode(handle, ctypes.byref(mode)):
+            k.SetConsoleMode(handle, (mode.value & ~0x0040) | 0x0080)      # clear "quick edit", set "extended flags"
+    except (OSError, AttributeError):
+        pass
+
+
 def cmd_run(a) -> int:
     import swarm
     from swarm import checkpoint
     from swarm.desk import BAR_ORDER, build_desk
     from swarm.live import LiveEngine
+    _keep_running_when_clicked()
     data = Path(a.data)
     data.mkdir(parents=True, exist_ok=True)
     pol = data / "policy.json"
@@ -172,6 +190,20 @@ def cmd_run(a) -> int:
         print("shadow paper test on: 1-minute quick sell (recorded apart from the desk's balance)")
     if hasattr(feed, "status"):
         jarvis.feed_status_fn = feed.status
+    if hasattr(feed, "primary"):
+        jarvis.quote_fn = feed.primary.snapshots      # in memory: showing new launches costs no requests
+        if a.trench_every > 0:
+            from swarm.providers.launchpads import LaunchpadFeed
+            from swarm.trenches import TrenchDesk
+            pads = LaunchpadFeed(tax_fn=feed.primary.mint_transfer_fee)
+            pads.start()
+            eng.trenches = jarvis.trenches = TrenchDesk(ctx, feed, data, gap_s=a.trench_every * 60.0, quote_fn=feed.fallback.dex_quotes,
+                                                        llm=ctx.llm, seed=a.seed, load=not a.fresh, pads=pads)
+            print(f"trench desk on: PAPER buys of new, almost-migrated and migrated coins (pump.fun, Bonk, StonkFun, Bags), at most one per "
+                  f"stage every {a.trench_every:g} min "
+                  "(no entry rules; it learns what to buy. --trench-every 0 turns it off)")
+    elif a.trench_every > 0:
+        print("trench desk off: it needs the Helius feed (put HELIUS_API_KEY in helius.env)")
     base_label = "LIVE · paper"
     jarvis.label = base_label
     end = time.time() + a.minutes * 60 if a.minutes else float("inf")
@@ -195,6 +227,10 @@ def cmd_run(a) -> int:
     finally:
         jarvis.write()
         checkpoint.save(ctx, eng, ck)
+        if eng.trenches is not None:
+            eng.trenches.save()
+            if eng.trenches.pads is not None:
+                eng.trenches.pads.close()
         if hasattr(feed, "close"):
             feed.close()
     return 0
@@ -281,6 +317,9 @@ def main(argv=None) -> int:
                    help="data source: auto = Helius if a key is configured locally, else GeckoTerminal; GeckoTerminal is also the automatic fallback")
     r.add_argument("--data", default=str(ROOT / "data"))
     r.add_argument("--fresh", action="store_true", help="ignore any checkpoint")
+    r.add_argument("--trench-every", type=float, default=3.0, metavar="MIN",
+                   help="paper-buy new, almost-migrated and migrated coins with no entry rules, at most one per stage every MIN minutes "
+                        "(needs the Helius feed; 0 = off)")
     r.add_argument("--verbose", action="store_true")
     _common(r)
     r.set_defaults(fn=cmd_run)

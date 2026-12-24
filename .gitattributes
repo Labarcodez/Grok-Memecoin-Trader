@@ -1,2 +1,3 @@
 # LightGBM parses model files by byte offset and aborts on CRLF, so never let Git for Windows convert them.
 ml/models/**/*.txt text eol=lf
+swarm/trench_models/*.txt text eol=lf

@@ -1,0 +1,122 @@
+{
+ "id": "172d2faecf5c",
+ "features": [
+  "intercept",
+  "age",
+  "curve",
+  "mcap",
+  "move_total",
+  "move_1m",
+  "off_high",
+  "volume",
+  "volume_1m",
+  "volume_accel",
+  "trades",
+  "trades_1m",
+  "buy_share",
+  "dev_buy",
+  "dev_launches",
+  "ticker_repeats",
+  "model_odds",
+  "model_scored",
+  "liquidity",
+  "is_bonk",
+  "is_stonkfun",
+  "is_bags"
+ ],
+ "precision": 5.0,
+ "coins": 135085,
+ "moments": 268195,
+ "live_moments": 0,
+ "launches": "2026-07-04 to 2026-07-14 (held back from 2026-07-11)",
+ "held_back": {
+  "new": {
+   "every_coin": {
+    "n": 52697,
+    "mean": -0.1127,
+    "ci95": [
+     -0.1136,
+     -0.1117
+    ],
+    "win_rate": 0.0201
+   },
+   "bought_without_history": {
+    "n": 837,
+    "mean": -0.1023,
+    "ci95": [
+     -0.1165,
+     -0.0813
+    ],
+    "win_rate": 0.0328
+   },
+   "bought_with_history": {
+    "n": 846,
+    "mean": -0.0987,
+    "ci95": [
+     -0.1151,
+     -0.0757
+    ],
+    "win_rate": 0.0504
+   }
+  },
+  "almost": {
+   "every_coin": {
+    "n": 1735,
+    "mean": -0.204,
+    "ci95": [
+     -0.2253,
+     -0.1827
+    ],
+    "win_rate": 0.2478
+   },
+   "bought_without_history": {
+    "n": 207,
+    "mean": -0.1743,
+    "ci95": [
+     -0.252,
+     -0.1175
+    ],
+    "win_rate": 0.3167
+   },
+   "bought_with_history": {
+    "n": 213,
+    "mean": -0.1511,
+    "ci95": [
+     -0.2518,
+     -0.1117
+    ],
+    "win_rate": 0.3424
+   }
+  },
+  "migrated": {
+   "every_coin": {
+    "n": 487,
+    "mean": -0.1053,
+    "ci95": [
+     -0.1438,
+     -0.0667
+    ],
+    "win_rate": 0.2628
+   },
+   "bought_without_history": {
+    "n": 59,
+    "mean": -0.1402,
+    "ci95": [
+     -0.3175,
+     0.1358
+    ],
+    "win_rate": 0.2408
+   },
+   "bought_with_history": {
+    "n": 67,
+    "mean": -0.1055,
+    "ci95": [
+     -0.2572,
+     0.1504
+    ],
+    "win_rate": 0.2554
+   }
+  }
+ },
+ "notes": "Simulated from one-minute prices, after fees and price impact. The held-back days have been used by earlier tests of this project, so only forward paper trading is fresh evidence. pump.fun only, no Mayhem coins."
+}

@@ -7,6 +7,7 @@ data/checkpoint.pkl
 data/*.tmp
 .env
 helius.env
+llm.env
 *.key
 /live/
 # files a local `swarm.cli run` writes into data/ (the live state is published on the `data` branch instead)

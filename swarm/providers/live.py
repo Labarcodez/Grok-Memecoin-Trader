@@ -134,6 +134,27 @@ class LiveFeed:
                               "liquidity_usd": float(liq) if liq else None}
         return out
 
+    def dex_quotes(self, mints: list[str]) -> dict[str, dict]:
+        """mint -> price, liquidity, 5-minute volume / buys / sells / price change of its deepest DEX pool. 30 mints per call."""
+        out: dict[str, dict] = {}
+        for i in range(0, len(mints), 30):
+            chunk = set(mints[i:i + 30])
+            d = _get_json("https://api.dexscreener.com/tokens/v1/solana/" + ",".join(sorted(chunk)), self._dex, timeout=8, retries=1)
+            for pr in d or ():
+                try:
+                    base = pr.get("baseToken") or {}
+                    m, px = base.get("address"), float(pr.get("priceUsd") or 0.0)
+                    liq = float((pr.get("liquidity") or {}).get("usd") or 0.0)
+                    if m not in chunk or px <= 0 or str(pr.get("dexId", "")).lower() not in DEX_GRAD or (m in out and out[m]["liquidity_usd"] >= liq):
+                        continue
+                    tx = (pr.get("txns") or {}).get("m5") or {}
+                    out[m] = {"price_usd": px, "liquidity_usd": liq, "symbol": str(base.get("symbol") or "")[:32], "name": str(base.get("name") or "")[:64],
+                              "volume_5m_usd": float((pr.get("volume") or {}).get("m5") or 0.0), "buys_5m": int(tx.get("buys") or 0),
+                              "sells_5m": int(tx.get("sells") or 0), "change_5m": float((pr.get("priceChange") or {}).get("m5") or 0.0)}
+                except (TypeError, ValueError, AttributeError):
+                    continue
+        return out
+
     # ---- RugCheck ------------------------------------------------------------------------------
     def rugcheck(self, mint: str) -> dict | None:
         d = _get_json(f"https://api.rugcheck.xyz/v1/tokens/{mint}/report/summary", self._rug, timeout=15, retries=2)

@@ -45,11 +45,12 @@ class ShadowScalp:
         self.open: dict[str, dict] = st.get("open", {})
         self.counts = {"scored": 0, "picked": 0, "lost": 0, "late": 0, "mayhem": 0, **st.get("counts", {})}
         self.seen: set[str] = set(st.get("seen", []))
-        self.returns = []
+        self.returns, self.recent = [], []
         if self.log.exists():
             for line in self.log.read_text().splitlines():
                 r = json.loads(line)
                 self.returns.append(float(r["ret_net"]))
+                self.recent = (self.recent + [r])[-8:]
 
     # ---- one pass, called by the live loop ---------------------------------------------------------
     def step(self, now: float) -> None:
@@ -125,6 +126,7 @@ class ShadowScalp:
                 self.returns.append(float(ret))
                 row = {"t": now, "mint": mint, "symbol": p["symbol"], "score": p["score"], "ret_net": float(ret), "exit": why,
                        "hold_min": round(float(hold), 2)}
+                self.recent = (self.recent + [row])[-8:]
                 with self.log.open("a", encoding="utf-8", newline="\n") as f:
                     f.write(json.dumps(row) + "\n")
             del self.open[mint]
@@ -142,7 +144,9 @@ class ShadowScalp:
     def summary(self) -> dict:
         r = np.asarray(self.returns, float)
         out = {"name": "1-minute quick sell", "trades": int(len(r)), "open": len(self.open), **self.counts,
-               "offline_test": self.offline.get("test"), "mean_net": None, "ci95": None, "mean_without_best_3": None, "win_rate": None,
+               "offline_test": self.offline.get("test"), "mean_net": None,
+               "open_picks": [{"mint": m, "symbol": p["symbol"], "decided_t": p["decided_t"]} for m, p in self.open.items()],
+               "recent": self.recent[::-1], "ci95": None, "mean_without_best_3": None, "win_rate": None,
                "verdict": "collecting: at least 300 closed paper trades are needed before this means anything"}
         if len(r):
             out["mean_net"], out["win_rate"] = float(r.mean()), float((r > 0).mean())

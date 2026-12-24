@@ -53,15 +53,42 @@ class Karen(Agent):
         src = "rules"
         llm = getattr(self.ctx, "llm", None)
         if llm is not None and getattr(llm, "enabled", False):
-            r = self.guard(llm.critique, {"p_grad": sc.get("p_grad"), "explain": sc.get("explain"), "soft_flags": sf.get("soft_flags"),
-                                          "category": na.get("category"), "copycat_sim": na.get("copycat_sim"),
-                                          "name": rec.get("name"), "symbol": rec.get("symbol")})
-            if r:  # the LLM may only make the desk more cautious than the rules
+            r = self.guard(llm.review, self._dossier(rec, "veto" if veto else mult, why))
+            if r:
                 src = "rules+llm"
-                if r.get("stance") == "veto":
-                    veto = True
-                mult = min(mult, float(r.get("size_mult", 1.0)))
-                why += [f"LLM: {x}" for x in (r.get("reasons") or [])[:2]]
+                rec["ai_review"] = r
+                llm.recent.appendleft({"t": self.ctx.now(), "symbol": rec.get("symbol"), "case": case, "stance": r["stance"],
+                                       "summary": r["summary"], "reasons": r["reasons"], "advice_only": False})
+                veto = veto or r["stance"] == "veto"       # the LLM may only make the desk more cautious than the rules
+                mult = min(mult, r["size_mult"])
+                why.append(f"AI says {r['stance']}: {r['summary']}")
+                why += [f"AI: {x}" for x in r["reasons"][:2]]
         stance = "veto" if veto else ("downgrade" if mult < 0.999 else "accept")
         self.say("challenge", {"case": case, "mint": p["mint"], "stance": stance, "size_mult": 0.0 if veto else float(max(mult, 0.0)),
                                "reasons": why, "source": src}, corr=case, reply_to=m.id)
+
+    def _dossier(self, rec: dict, rules_mult, rules_why: list) -> dict:
+        """Everything the other agents found about this launch, plus how the desk has been doing: what the LLM review reads."""
+        ctx = self.ctx
+        tok = ctx.market.get(rec.get("mint", ""))
+        path = []
+        if tok is not None and tok.n:
+            b = tok.bars()
+            first = float(b["price_open"][0]) or 1.0
+            path = [{"minute": int(b["off"][i] // 60), "price_vs_launch": float(b["price_close"][i]) / first - 1.0,
+                     "volume_sol": float(b["buy_volume_sol"][i] + b["sell_volume_sol"][i]), "curve_pct": float(b["curve"][i])}
+                    for i in range(max(0, tok.n - 8), tok.n)]
+        sc = rec.get("scores") or {}
+        closed = ctx.broker.closed
+        return {
+            "name": rec.get("name"), "symbol": rec.get("symbol"), "seconds_since_launch": rec.get("T"), "price_path": path,
+            "model": {**{k: sc.get(k) for k in ("p_grad", "p_lo", "p_rug", "p_dump60", "ev_pred", "degraded")},
+                      "main_drivers": [{"feature": e["feature"], "contribution": e["contrib"]} for e in (sc.get("explain") or [])[:4]]},
+            "safety": {k: (rec.get("safety") or {}).get(k) for k in ("hard_flags", "soft_flags")},
+            "pattern": {k: (rec.get("anomaly") or {}).get(k) for k in ("score", "flags")},
+            "name_analysis": {k: (rec.get("narrative") or {}).get(k) for k in ("category", "copycat_sim", "heat", "category_vs_base")},
+            "learner": {k: (rec.get("valuation") or {}).get(k) for k in ("action", "mu", "sigma", "lcb")},
+            "desk": {"open_positions": len(ctx.broker.positions), "closed_trades": len(closed),
+                     "last_results": [{"return": float(c["ret_net"]), "exit": c["reason"]} for c in closed[-8:]]},
+            "rule_red_team": {"size_mult": rules_mult, "reasons": rules_why},
+        }

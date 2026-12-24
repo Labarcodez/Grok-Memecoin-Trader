@@ -39,9 +39,4 @@ class Homer(Agent):
         out = {"case": p["case"], "mint": p["mint"], "category": cat, "copycat_sim": float(nar["sim"]),
                "copycat_of": nar["who"], "heat": float(math.log1p(nar["shared"])), "category_grad_rate": rate,
                "category_vs_base": rate / base if base else 1.0, "category_n": cs.get("n", 0)}
-        llm = getattr(self.ctx, "llm", None)
-        if llm is not None and getattr(llm, "enabled", False):
-            r = self.guard(llm.narrative_read, p["name"], p["symbol"], cat)
-            if r:
-                out["llm"] = r
         self.say("narrative", out, corr=p["case"], reply_to=m.id)

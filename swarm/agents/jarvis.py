@@ -101,7 +101,7 @@ class Jarvis(Agent):
             pass
         p, k = m.payload, m.kind
         line = {"id": m.id, "t": m.ts, "from": m.sender, "to": m.to, "topic": m.topic, "kind": k, "case": m.corr, "reply_to": m.reply_to,
-                "text": describe(k, p), "payload": _trim(p)}
+                "text": describe(k, {**p, "symbol": p.get("symbol") or self._sym(p["mint"])} if p.get("mint") else p), "payload": _trim(p)}
         (self.outcomes if k == "outcome" else self.chatter).append(line)
         if m.corr and k not in ("heartbeat", "digest"):
             self._keep(m.corr, line, k, p)
@@ -282,14 +282,15 @@ class Jarvis(Agent):
         out = []
         for case, p in ctx.broker.positions.items():
             tok = ctx.market.get(p.mint)
-            price = tok.mark_price(ctx.now()) if tok and tok.n else p.entry_spot
+            price = tok.mark_price(ctx.now()) if tok and (tok.n or tok.live_spot) else p.entry_spot
+            meta = p.meta or {}
             val = ctx.broker.mark(p, price)
             out.append({"case": case, "mint": p.mint, "symbol": p.symbol, "name": tok.name if tok else p.symbol, "opened_t": p.opened_t,
                         "entry_price": p.entry_price, "entry_mcap_usd": _f(p.entry_spot * SUPPLY * sol, 0), "mcap_usd": _f(price * SUPPLY * sol, 0),
                         "price": price, "value_usd": _f(val, 2), "cost_usd": _f(p.cost_usd, 2), "pnl_usd": _f(val - p.cost_usd, 2),
-                        "pnl_pct": _f(val / p.cost_usd - 1, 4), "peak": p.peak_price, "stop_price": p.peak_price * (1 - ctx.policy.get("exit.trail_pullback")),
+                        "pnl_pct": _f(val / p.cost_usd - 1, 4), "peak": p.peak_price, "stop_price": p.entry_spot * (1 - p.stop_pct) if meta.get("lane") == "trench" else p.peak_price * (1 - ctx.policy.get("exit.trail_pullback")),
                         "curve": _f(min(float(tok.cols["curve"][tok.n - 1]), 100), 1) if tok and tok.n else None,
-                        "hold_s": _f(ctx.now() - p.opened_t, 0)})
+                        "hold_s": _f(ctx.now() - p.opened_t, 0), "stage": meta.get("stage"), "style": meta.get("style"), "pad": meta.get("pad")})
         return out
 
     def _focus(self, positions: list[dict]) -> dict | None:
@@ -310,7 +311,48 @@ class Jarvis(Agent):
         return None
 
     # ---- the snapshot ---------------------------------------------------------------------------
+    trenches = None                  # set by the CLI: the three-stage paper trader (swarm/trenches.py)
     feed_status_fn = None            # set by the CLI: a zero-argument callable returning the live feed's status dict
+    quote_fn = None                  # set by the CLI: pools -> snapshot dicts that cost nothing to read (the on-chain feed's memory)
+
+    def _new_deploys(self) -> list[dict]:
+        """The newest launches. Candles are only built at decision time, so a fresh launch is shown from the feed's live quote."""
+        ctx = self.ctx
+        toks = [t for t in (ctx.market.get(m) for m in list(self.newest)[-14:][::-1]) if t is not None]
+        quotes = {}
+        if self.quote_fn is not None:
+            try:
+                quotes = self.quote_fn([t.meta["pool"] for t in toks if not t.n and t.meta.get("pool")])
+            except Exception:  # noqa: BLE001 - a quote read must never break the state write
+                quotes = {}
+        out = []
+        for t in toks:
+            may = t.meta.get("is_mayhem") in (1, True)
+            if t.n:
+                out.append({**self._tok_card(t), "mayhem": may})
+                continue
+            q = quotes.get(t.meta.get("pool")) or {}
+            born = t.meta.get("created_exact_ts") or t.created_ts
+            out.append({"mint": t.mint, "symbol": t.symbol, "name": t.name, "mayhem": may, "grad": False, "status": None,
+                        "age_s": _f(ctx.now() - born, 0), "tx": _i(q["tx_m5"]) if q else None,
+                        "mcap_usd": _f(q["price_usd"] * SUPPLY, 0) if q else None, "vol_usd": _f(q["vol_h1_usd"], 0) if q else None})
+        return out
+
+    def _llm_state(self) -> dict:
+        llm = getattr(self.ctx, "llm", None)
+        if llm is None:
+            return {"on": False, "ok": False, "label": "off: no AI model connected, rules only", "reviews": [], "scorecard": None}
+        card = {}
+        for name, stances in (("objected", ("veto", "downgrade")), ("accepted", ("accept",))):
+            rets = [float(c["ret_net"]) for c in self.ctx.broker.closed if (c.get("meta") or {}).get("ai") in stances]
+            card[name] = {"trades": len(rets), "mean": float(np.mean(rets)) if rets else None}
+        return {**llm.status(), "reviews": list(llm.recent), "scorecard": card}
+
+    def _desk_state(self) -> dict:
+        ctx = self.ctx
+        mind = ctx.agents.get("D.A.R.W.I.N")
+        until = mind.affect.cooldown_until if mind is not None and mind.affect.cooling(ctx.now()) else None
+        return {"cooldown_until": until, "trading_enabled": bool(ctx.flags.get("trading_enabled", True)), "halted": bool(ctx.flags.get("halted"))}
 
     def _feed_status(self):
         fn = self.feed_status_fn
@@ -342,7 +384,7 @@ class Jarvis(Agent):
             else:
                 stages.append({"label": label, "agent": who, "in": f[f"st_{key}_in"], "pass": f[f"st_{key}_pass"]})
         # columns
-        new_deploys = [c for c in (self._tok_card(ctx.market.get(m)) for m in list(self.newest)[-14:][::-1]) if c]
+        new_deploys = self._new_deploys()
         near = [t for t in ctx.market.tokens.values() if t.n and t.grad_ts is None and float(t.cols["curve"][t.n - 1]) >= 55]
         near.sort(key=lambda t: -float(t.cols["curve"][t.n - 1]))
         near_cards = [c for c in (self._tok_card(t) for t in near[:12]) if c]
@@ -367,6 +409,9 @@ class Jarvis(Agent):
                          "new_pairs": f["new_pairs"], "missed_window": f["missed_window"]},
             "columns": {"new_deploys": new_deploys, "near_migration": near_cards, "new_pairs": pairs},
             "positions": pos,
+            "desk": self._desk_state(),
+            "trenches": self.trenches.summary() if self.trenches is not None else None,
+            "llm": self._llm_state(),
             "focus": self._focus(pos),
             "banners": list(self.banners)[:6],
             "chatter": list(self.highlights)[-60:] if light else list(self.highlights)[-200:],
@@ -429,7 +474,8 @@ class Jarvis(Agent):
     @staticmethod
     def _trade_row(c: dict) -> dict:
         return {"case": c["case"], "mint": c["mint"], "symbol": c["symbol"], "opened_t": c["opened_t"], "closed_t": c["closed_t"], "cost_usd": _f(c["cost_usd"], 2),
-                "pnl_usd": _f(c["pnl_usd"], 2), "ret": _f(c["ret_net"], 4), "reason": c["reason"], "hold_s": _f(c["hold_s"], 0)}
+                "pnl_usd": _f(c["pnl_usd"], 2), "ret": _f(c["ret_net"], 4), "reason": c["reason"], "hold_s": _f(c["hold_s"], 0),
+                "stage": (c.get("meta") or {}).get("stage"), "style": (c.get("meta") or {}).get("style"), "pad": (c.get("meta") or {}).get("pad")}
 
     def _launchers(self, now: float) -> list[dict]:
         rows = [(cid, c) for cid, c in self.creators.items() if now - c["last"] <= 12 * 3600]

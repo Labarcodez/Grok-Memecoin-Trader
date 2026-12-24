@@ -52,7 +52,8 @@ echo.
 echo Checking the desk and the live feeds ...
 "%VPY%" -m swarm.cli doctor
 echo.
-start "dashboard server" /min "%VPY%" -m http.server 8000 --bind 127.0.0.1
+rem output goes nowhere on purpose: a click in a printing window pauses it, which froze the dashboard
+start "dashboard server" /min cmd /c ""%VPY%" -m http.server 8000 --bind 127.0.0.1 >nul 2>&1"
 timeout /t 3 /nobreak >nul
 start "" http://127.0.0.1:8000/index.html
 

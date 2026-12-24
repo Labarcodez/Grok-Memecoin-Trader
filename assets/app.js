@@ -7,19 +7,21 @@ const ISLOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || 
 const REMOTE_STATE = 'https://raw.githubusercontent.com/Labarcodez/Memecoin-SNIPER-SWARM/data/state.json';   // written by the swarm-live workflow
 const CFG = Object.assign({
   live: ISLOCAL ? ['data/state.json', REMOTE_STATE] : [REMOTE_STATE, 'data/state.json'],     // on your own machine your own run wins
-  replay: 'data/replay/', pollMs: 6000, staleS: 1800,
+  replay: 'data/replay/', pollMs: ISLOCAL ? 2000 : 6000, staleS: 1800,
 }, window.SWARM_CONFIG || {});
 const SUPPLY = 1e9;
 const KIND_HUE = { ml: 34, rules: 210, llm: 270, hybrid: 172 };
 
 // ---------------------------------------------------------------- helpers
+// token names are untrusted: some carry invisible characters that reverse the text around them
+const plain = (v) => typeof v === 'string' ? v.replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '') : v;
 function h(tag, attrs) {
   const el = document.createElement(tag);
   if (attrs) for (const k in attrs) {
     const v = attrs[k];
     if (v == null || v === false) continue;
     if (k === 'class') el.className = v;
-    else if (k === 'text') el.textContent = v;
+    else if (k === 'text') el.textContent = plain(v);
     else if (k === 'style') el.setAttribute('style', v);
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else el.setAttribute(k, v === true ? '' : v);
@@ -30,7 +32,7 @@ function h(tag, attrs) {
 function add(el, c) {
   if (c == null || c === false) return;
   if (Array.isArray(c)) c.forEach(x => add(el, x));
-  else el.appendChild(c.nodeType ? c : document.createTextNode(String(c)));
+  else el.appendChild(c.nodeType ? c : document.createTextNode(plain(String(c))));
 }
 const svgNS = 'http://www.w3.org/2000/svg';
 function s(tag, attrs) {
@@ -49,7 +51,7 @@ const F = {
   n(x) { x = num(x); return x == null ? '–' : x.toLocaleString('en-US'); },
   dur(sec) { sec = num(sec); if (sec == null) return '–'; if (sec < 90) return Math.round(sec) + 's'; if (sec < 5400) return Math.round(sec / 60) + 'm'; return (sec / 3600).toFixed(1) + 'h'; },
   clock(t) { t = num(t); return t == null ? '–' : new Date(t * 1000).toISOString().slice(5, 19).replace('T', ' ') + ' UTC'; },
-  hms(t) { t = num(t); return t == null ? '' : new Date(t * 1000).toISOString().slice(11, 19); },
+  hms(t) { t = num(t); return t == null ? '' : new Date(t * 1000).toTimeString().slice(0, 8); },     // the reader's own clock
   short(m) { return m ? m.slice(0, 4) + '…' + m.slice(-4) : ''; },
   sig(x, d = 3) { x = num(x); return x == null ? '–' : x.toPrecision(d); },
 };
@@ -92,7 +94,11 @@ async function load(initial) {
     }
     S.error = null; S.lastLoad = Date.now();
   } catch (e) { S.error = String(e.message || e); }
+  const stamp = S.state ? S.src + ':' + S.state.meta.generated_at : '';
+  if (!initial && !S.error && stamp === S.stamp) { tickStatus(); return; }
+  S.stamp = stamp;
   render();
+  tickStatus();
 }
 
 function busiestFrame(fr) {              // open the replay on the frame with the most going on (positions weigh most)
@@ -111,7 +117,9 @@ const sol = () => (S.state && S.state.meta.sol_usd_assumed) || 60;
 function render() {
   const app = document.getElementById('app');
   const ae = document.activeElement, keepFocus = ae && ae.id === 'q' ? ae.selectionStart : null;
-  const keep = { y: window.scrollY, feed: (document.querySelector('.feed') || {}).scrollTop, thr: (document.querySelector('.thread') || {}).scrollTop };
+  const SCROLLERS = '.feed, .thread, .cards, .scroll, .livefeed';
+  const keep = { y: window.scrollY, tab: S.drawnTab, tops: Array.from(document.querySelectorAll(SCROLLERS), x => x.scrollTop) };
+  S.drawnTab = S.tab;
   app.textContent = '';
   if (!S.state) { app.appendChild(h('div', { class: 'err', text: 'Could not load the swarm state. ' + (S.error || '') + ' Looked for ' + CFG.live.join(', ') + ' and ' + CFG.replay + 'state.json. Run `python -m swarm.cli replay` to create a replay, or `python -m swarm.cli run` for a live paper run.' })); return; }
   const d = S.tab === 'desk' ? desk() : S.state;
@@ -124,8 +132,7 @@ function render() {
   if (S.src === 'replay' && S.frames && S.frames.length && S.tab === 'desk') app.appendChild(replayBar());
   requestAnimationFrame(() => {
     window.scrollTo(0, keep.y);
-    const f = document.querySelector('.feed'); if (f && keep.feed != null) f.scrollTop = keep.feed;
-    const t = document.querySelector('.thread'); if (t && keep.thr != null) t.scrollTop = keep.thr;
+    if (keep.tab === S.tab) document.querySelectorAll(SCROLLERS).forEach((x, i) => { if (keep.tops[i]) x.scrollTop = keep.tops[i]; });
     drawCharts();
     if (keepFocus != null) { const q = document.getElementById('q'); if (q) { q.focus(); q.setSelectionRange(keepFocus, keepFocus); } }
   });
@@ -139,7 +146,7 @@ function header(d) {
     h('div', null,
       h('div', { class: 'brand' }, h('div', { class: 'logo', text: 'NS' }),
         h('div', null, h('div', { class: 'title' }, 'NIGHT SNIPER ', h('b', { text: '// SWARM' })),
-          h('div', { class: 'sub', text: (live ? 'live feed · ' : 'historical replay · ') + 'pump.fun launches · trenches → checks → buy → sell · every message logged' }))),
+          h('div', { class: 'sub', text: live ? 'live feed · pump.fun, Bonk, StonkFun and Bags · trenches → checks → buy → sell · every message logged' : 'historical replay · pump.fun launches · trenches → checks → buy → sell · every message logged' }))),
       h('div', { class: 'chips' },
         h('span', { class: 'chip hot', text: 'PAPER ONLY' }),
         h('span', { class: 'chip', text: live ? 'LIVE · pump.fun curve' : (m.label || 'REPLAY · historical') }),
@@ -160,7 +167,7 @@ function strip(d) {
   const txt = [h('b', { text: 'Paper money only. ' }), 'No wallet, no keys, no real orders. ',
     (e.n_trades && e.ci_lo != null ? `Edge monitor on ${e.n_trades} closed trades: mean ${F.pct(e.mean_ret)} per trade, 95% CI [${F.pct(e.ci_lo)}, ${F.pct(e.ci_hi)}]. `
       : e.n_trades ? `Only ${e.n_trades} closed trade${e.n_trades === 1 ? '' : 's'} so far: far too few for a confidence interval, so no conclusion about edge can be drawn (an average over this few trades is noise). `
-      : 'Edge monitor is collecting its first trades. '),
+      : 'Edge monitor is collecting its first trades from the model strategy (trench buys are scored separately). '),
     e.live_ready ? '' : 'NOT ready for real money: it needs ≥300 trades with the whole interval above zero, and paper fills ignore MEV, failed transactions and queue position.'];
   return h('div', { class: 'strip' + (neg ? ' neg' : '') }, txt);
 }
@@ -180,6 +187,12 @@ function panel(title, sub, body, extra) {
 const STAGE_OF_KIND = { candidate: 0, safety: 1, scores: 2, anomaly: 3, narrative: 3, proposal: 4, challenge: 5, decision: 5, order: 6, fill: 6, exit_signal: 7 };
 function tabDesk(body, d) {
   const live = S.src === 'live';
+  if (live) body.appendChild(h('div', { class: 'statusline', id: 'statusline' }));
+  body.appendChild(h('div', { class: 'grid g2' }, myTradesPanel(d), liveFeedPanel(d)));
+  body.appendChild(h('div', { style: 'height:12px' }));
+  if (S.state.trenches) { body.appendChild(trenchPanel(S.state.trenches)); body.appendChild(h('div', { style: 'height:12px' })); }
+  const ai = S.state.llm;
+  if (ai && ai.on) { body.appendChild(aiPanel(ai)); body.appendChild(h('div', { style: 'height:12px' })); }
   body.appendChild(pipeline(d));
   body.appendChild(h('div', { style: 'height:12px' }));
   const cols = d.columns || {};
@@ -190,6 +203,90 @@ function tabDesk(body, d) {
     h('div', { class: 'rightcol', style: 'display:flex;flex-direction:column;gap:12px;min-width:0' }, chartPanel(d), bannerPanel(d))));
   body.appendChild(h('div', { style: 'height:12px' }));
   body.appendChild(h('div', { class: 'grid g2' }, trendingPanel(d), bottomPanel(d)));
+  if (S.state.shadow) { body.appendChild(h('div', { style: 'height:12px' })); body.appendChild(shadowPanel(S.state.shadow)); }
+}
+
+const STAGE_NAME = { new: 'New pairs', almost: 'Almost migrated', migrated: 'Migrated' };
+const PAD_NAME = { bonk: 'Bonk', stonkfun: 'StonkFun', bags: 'Bags' };
+const padName = (p) => PAD_NAME[p] || 'pump';
+const STAGE_SHORT = { new: 'new', almost: 'almost', migrated: 'migrated' };
+const laneTag = (x) => x.stage ? h('span', { class: 'badge TRENCH', title: 'trench buy (' + STAGE_NAME[x.stage] + ', ' + x.style + ' exit): no entry rules, the desk is learning what to buy', text: (x.pad ? padName(x.pad) + ' · ' : '') + STAGE_SHORT[x.stage] + ' · ' + x.style }) : null;
+
+function trenchPanel(t) {
+  const coin = (c, stage) => h('div', { class: 'tcoin' }, h('b', { text: c.symbol }), h('span', { class: 'pad ' + (c.pad || 'pump'), text: padName(c.pad) }), h('span', { text: '$' + F.k(c.mcap_usd) }),
+    h('span', { class: 'dim', text: stage === 'migrated' ? F.dur(c.ago_s) + ' ago' : stage === 'almost' ? c.curve + '% full' : F.dur(c.age_s) + ' old' }));
+  const pads = t.pads ? ' · other launchpads tracked: ' + Object.keys(PAD_NAME).map(k => PAD_NAME[k] + ' ' + ((t.pads.coins || {})[k] || 0)).join(', ') : '';
+  const taught = t.past_coins ? 'started with lessons from ' + F.n(t.past_coins) + ' past coins · ' : '';
+  return panel('The three stages', taught + 'bought with no entry rules · at most one per stage every ' + t.every_min + ' min · ' + F.n(t.watching) + ' coins being scored' + pads, h('div', { class: 'grid g3' },
+    ['new', 'almost', 'migrated'].map(k => {
+      const s = t.stages[k];
+      return h('div', { class: 'tstage' }, h('div', { class: 's', text: STAGE_NAME[k] }),
+        h('div', { class: 'note', text: `${s.buys} bought · ${s.open} open · ${s.closed} sold, ${s.wins} won · ` }, h('b', { class: s.pnl_usd > 0 ? 'up' : s.pnl_usd < 0 ? 'dn' : '', text: F.sgn(s.pnl_usd) })),
+        h('div', { class: 'note dim', text: 'learned from ' + F.n(s.learned_from) + ' coins' + (s.best_exit ? ' · best way to sell so far: ' + s.best_exit + ' (' + F.pct(s.best_exit_mean) + ' each)' : '') }),
+        h('div', { class: 'note', title: 'Practice results, after fees, for every coin scored. The rating is made before the result is known.', text: s.picker ? `Picking skill (last ${F.n(s.picker.n)}): top-rated ${F.pct(s.picker.top)} · average coin ${F.pct(s.picker.all)}` : 'Picking skill: shown after 50 finished coins.' }),
+        (t[k] || []).length ? t[k].map(c => coin(c, k)) : h('div', { class: 'empty', text: k === 'migrated' ? 'No migration seen yet (about one a minute).' : k === 'almost' ? 'None above 60% right now.' : 'Waiting for a launch.' }));
+    })), { live: S.src === 'live', cls: 'trenches' });
+}
+
+function myTradesPanel(d) {
+  const open = d.positions || [], closed = (d.trades || S.state.trades || []).slice(0, 25);
+  const rows = open.map(p => h('tr', { class: 'click', onclick: () => openCase(p.case) },
+    h('td', null, h('span', { class: 'badge HOLDING', text: 'OPEN' })), h('td', null, p.symbol + ' ', laneTag(p)), h('td', { class: 'num', text: F.usd(p.cost_usd) }),
+    h('td', { class: 'num ' + (p.pnl_usd >= 0 ? 'up' : 'dn'), text: F.sgn(p.pnl_usd) + ' · ' + F.pct(p.pnl_pct) }), h('td', { class: 'num', text: F.dur(p.hold_s) })))
+    .concat(closed.map(t => h('tr', { class: 'click', onclick: () => openCase(t.case) },
+      h('td', { class: 'dim', text: F.hms(t.closed_t) }), h('td', null, t.symbol + ' ', laneTag(t)), h('td', { class: 'num', text: F.usd(t.cost_usd) }),
+      h('td', { class: 'num ' + (t.pnl_usd >= 0 ? 'up' : 'dn'), text: F.sgn(t.pnl_usd) + ' · ' + F.pct(t.ret) }), h('td', { class: 'num', text: F.dur(t.hold_s) + ' · ' + String(t.reason).replace(/_/g, ' ') }))));
+  return panel('Your paper trades', open.length + ' open · ' + ((d.balance || {}).n_trades || 0) + ' closed', h('div', { class: 'scroll', style: 'max-height:300px' }, h('table', { class: 'tbl' },
+    h('thead', null, h('tr', null, ['WHEN', 'TOKEN', 'PAID', 'PROFIT / LOSS', 'HELD · EXIT'].map((x, i) => h('th', { class: i > 1 ? 'num' : '', text: x })))),
+    h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 5, class: 'empty', text: 'No trades yet. A buy appears here about a minute after the swarm decides it.' }))))), { live: S.src === 'live' });
+}
+
+function liveFeedPanel(d) {
+  const all = (S.state.bus_tail || []).filter(l => l.kind !== 'heartbeat' && l.kind !== 'outcome');
+  // most launches are Mayhem-mode and rejected on sight: leave them out so the launches the agents actually discuss stay readable
+  const mayhem = new Set(all.filter(l => l.case && (l.text || '').indexOf('Mayhem-mode') >= 0).map(l => l.case));
+  const lines = all.filter(l => !mayhem.has(l.case)).slice(-60).reverse();
+  return panel('What the agents are saying', 'newest first' + (mayhem.size ? ' · ' + mayhem.size + ' Mayhem launches hidden' : '') + ' · click a line for the whole conversation', h('div', { class: 'livefeed' },
+    lines.length ? lines.map(l => h('div', { class: 'lf ' + l.kind, onclick: () => { if (l.case) openCase(l.case); } },
+      h('span', { class: 'dim', text: F.hms(l.t) }), h('b', { text: l.from }), h('span', { text: l.text }))) : h('div', { class: 'empty', text: 'Waiting for the first message.' })), { live: S.src === 'live' });
+}
+
+function aiPanel(ai) {
+  const card = ai.scorecard || {}, one = (k) => { const c = card[k] || {}; return `${k}: ${c.trades || 0} closed` + (c.mean == null ? '' : `, average ${F.pct(c.mean)}`); };
+  return panel('AI reviewer', ai.label, h('div', null,
+    h('div', { class: 'note', text: `Is it useful? Trades it ${one('objected')} · Trades it ${one('accepted')}. It only shows skill if the first group does clearly worse over many trades.` }),
+    h('div', { class: 'scroll', style: 'max-height:220px' }, h('table', { class: 'tbl' }, h('tbody', null,
+      (ai.reviews || []).length ? ai.reviews.map(r => h('tr', { class: 'click', onclick: () => openCase(r.case) }, h('td', { class: 'dim', text: F.hms(r.t) }), h('td', { text: r.symbol }),
+        h('td', { class: r.stance === 'accept' ? 'up' : 'dn', text: r.stance.toUpperCase() }), h('td', { style: 'white-space:normal', text: r.summary + (r.advice_only ? ' (advice only)' : '') })))
+        : h('tr', null, h('td', { class: 'empty', text: 'No review yet. It reviews each buy.' })))))), { live: ai.ok });
+}
+
+function shadowPanel(sh) {
+  const picks = sh.open_picks || [], done = sh.recent || [];
+  return panel('1-minute paper test', 'a separate experiment: never touches the balance above', h('div', null,
+    h('div', { class: 'note', text: `${sh.trades} finished · ${picks.length} running · ${F.n(sh.scored)} launches checked · average ${sh.mean_net == null ? '–' : F.pct(sh.mean_net)} · ${sh.verdict}` }),
+    picks.length || done.length ? h('table', { class: 'tbl', style: 'margin-top:8px' }, h('tbody', null,
+      picks.map(p => h('tr', null, h('td', null, h('span', { class: 'badge HOLDING', text: 'RUNNING' })), h('td', { text: p.symbol }), h('td', { class: 'dim', text: 'picked ' + F.hms(p.decided_t) }))),
+      done.map(r => h('tr', null, h('td', { class: 'dim', text: F.hms(r.t) }), h('td', { text: r.symbol }), h('td', { class: r.ret_net >= 0 ? 'up' : 'dn', text: F.pct(r.ret_net) + ' · ' + r.exit }))))) : null));
+}
+
+// the one line that answers "is it running, and why did it not just buy?"; it ticks every second without redrawing the page
+function tickStatus() {
+  const el = document.getElementById('statusline');
+  if (!el || !S.state) return;
+  const st = S.state, m = st.meta, k = st.desk || {}, f = m.feed || {}, now = Date.now() / 1000;
+  const age = Math.max(0, now - m.generated_at), alive = age < 30;
+  const bits = [h('span', { class: alive ? 'up' : 'dn', text: alive ? '● running · updated ' + Math.round(age) + 's ago' : '● NOT UPDATING for ' + F.dur(age) + ' (is the desk window open and the laptop awake?)' })];
+  if (f.mayhem_skipped != null) bits.push(h('span', { class: 'dim', text: F.n(f.mayhem_skipped) + ' Mayhem launches ignored' }));
+  if (f.source) bits.push(h('span', { class: f.healthy ? '' : 'amb', text: 'feed: ' + (f.mode || f.source) + (f.launches_seen != null ? ' · ' + F.n(f.launches_seen) + ' launches seen' : '') }));
+  let next;
+  if (k.halted) next = 'halted';
+  else if (st.trenches) { const n = st.trenches.stages; next = 'trench buys: ' + (n.new.buys + n.almost.buys + n.migrated.buys) + ' since it started learning'; }
+  else next = 'trench buying is off: only the model strategy trades';
+  bits.push(h('span', { text: next }));
+  if (st.llm && st.llm.on) bits.push(h('span', { class: st.llm.ok ? '' : 'amb', text: 'AI review: ' + st.llm.label }));
+  el.textContent = '';
+  add(el, bits);
 }
 
 function pipeline(d) {
@@ -219,7 +316,7 @@ function tokCard(c) {
   return h('div', { class: 'tc', onclick: () => { if (clickCase) openCase(clickCase); } },
     avatar(c.symbol, c.mint),
     h('div', { style: 'min-width:0' },
-      h('div', { class: 's' }, h('span', { class: 'sym', text: c.symbol || F.short(c.mint) }), c.status ? h('span', { class: 'badge ' + c.status, text: c.status }) : null, c.T ? h('span', { class: 'dim mono', style: 'font-size:10px', text: 'T' + c.T }) : null),
+      h('div', { class: 's' }, h('span', { class: 'sym', text: c.symbol || F.short(c.mint) }), c.mayhem ? h('span', { class: 'badge MAYHEM', title: 'Mayhem-mode launch: the desk never buys these', text: 'MAYHEM' }) : null, c.status ? h('span', { class: 'badge ' + c.status, text: c.status }) : null, c.T ? h('span', { class: 'dim mono', style: 'font-size:10px', text: 'T' + c.T }) : null),
       h('div', { class: 'nm', text: c.name || '' }),
       h('div', { class: 'm' }, h('span', null, 'MC ', h('b', { text: c.mcap_usd != null ? '$' + F.k(c.mcap_usd) : '–' })), h('span', null, 'VOL ', h('b', { text: c.vol_usd != null ? '$' + F.k(c.vol_usd) : '–' })),
         h('span', null, 'TX ', h('b', { text: c.tx != null ? F.n(c.tx) : '–' })), c.p_grad != null ? h('span', null, 'P(GRAD) ', h('b', { class: 'amb', text: (c.p_grad * 100).toFixed(1) + '%' })) : null),
@@ -301,7 +398,7 @@ function bottomPanel(d) {
   } else if (S.botTab === 'pos') {
     const ps = d.positions || [];
     body = h('div', { class: 'cards' }, ps.length ? ps.map(p => h('div', { class: 'tc', onclick: () => openCase(p.case) }, avatar(p.symbol, p.mint),
-      h('div', null, h('div', { class: 's' }, h('span', { class: 'sym', text: p.symbol }), h('span', { class: 'badge HOLDING', text: 'HOLDING' })), h('div', { class: 'm' }, h('span', null, 'entry $', h('b', { text: F.k(p.entry_mcap_usd) })), h('span', null, 'now $', h('b', { text: F.k(p.mcap_usd) })), h('span', null, F.dur(p.hold_s)))),
+      h('div', null, h('div', { class: 's' }, h('span', { class: 'sym', text: p.symbol }), h('span', { class: 'badge HOLDING', text: 'HOLDING' }), laneTag(p)), h('div', { class: 'm' }, h('span', null, 'entry $', h('b', { text: F.k(p.entry_mcap_usd) })), h('span', null, 'now $', h('b', { text: F.k(p.mcap_usd) })), h('span', null, F.dur(p.hold_s)))),
       h('div', { class: 'r' }, h('div', { class: (p.pnl_pct >= 0 ? 'up' : 'dn'), text: F.pct(p.pnl_pct) }), h('div', { text: F.sgn(p.pnl_usd) })))) : h('div', { class: 'empty', text: 'No open positions.' }));
   } else {
     const la = d.launchers || st.launchers || [];
@@ -488,7 +585,7 @@ function tabTrades(body) {
   const sel = S.tradeSel && trades.find(t => t.case === S.tradeSel);
   body.appendChild(panel('Every paper trade', `${trades.length} shown (newest first) · full history is in data/trade_log.jsonl · click a row for the chart and what the bots said`, h('div', null,
     h('div', { class: 'scroll', style: 'max-height:420px' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['OPENED', 'TOKEN', 'COST', 'PNL', 'RETURN', 'HELD', 'EXIT'].map((x, i) => h('th', { class: i > 1 && i < 6 ? 'num' : '', text: x })))),
-      h('tbody', null, trades.map(t => h('tr', { class: 'click', onclick: () => { S.tradeSel = t.case; render(); } }, h('td', { text: F.clock(t.opened_t) }), h('td', { text: t.symbol }), h('td', { class: 'num', text: F.usd(t.cost_usd) }),
+      h('tbody', null, trades.map(t => h('tr', { class: 'click', onclick: () => { S.tradeSel = t.case; render(); } }, h('td', { text: F.clock(t.opened_t) }), h('td', null, t.symbol + ' ', laneTag(t)), h('td', { class: 'num', text: F.usd(t.cost_usd) }),
         h('td', { class: 'num ' + (t.pnl_usd >= 0 ? 'up' : 'dn'), text: F.sgn(t.pnl_usd) }), h('td', { class: 'num ' + (t.ret >= 0 ? 'up' : 'dn'), text: F.pct(t.ret) }), h('td', { class: 'num', text: F.dur(t.hold_s) }), h('td', { text: t.reason })))))),
     sel ? tradeDetail(sel) : null)));
 }
@@ -691,4 +788,5 @@ function tabArchive(body) {
 window.addEventListener('resize', () => { clearTimeout(S._rt); S._rt = setTimeout(drawCharts, 150); });
 load(true);
 setInterval(() => { if (S.src === 'live' && !document.hidden) load(false); }, CFG.pollMs);
+setInterval(tickStatus, 1000);
 })();

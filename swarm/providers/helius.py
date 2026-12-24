@@ -51,6 +51,9 @@ PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 MINT_AUTHORITY = "TSLvdd1pWpHVjahSpsvCXUbgwsL3JAcvokwaKt1eokM"          # signs only pump.fun token creations
 CREATE_DISC = bytes.fromhex("1b72a94ddeeb6376")                           # Anchor event discriminators (8 bytes)
 TRADE_DISC = bytes.fromhex("bddb7fd34ee661ee")
+POOL_DISC = bytes.fromhex("b1310cd2a076a774")                              # PumpSwap CreatePoolEvent: a coin has migrated
+MIGRATION_ACCOUNT = "39azUYFWPz3VHgKCf3VChUwbpURdCHRxjWVowf5jUJjg"           # signs pump.fun's migrations (~1 a minute)
+CURVE_TOKENS = 793_100_000_000_000                                          # raw tokens the curve sells before it is full
 STD_VT, STD_VS = 1_073_000_000_000_000, 30_000_000_000                    # standard initial virtual reserves (raw token units, lamports)
 LAUNCH_GAP_S = 1.0          # trades in the launch second (the creator's own buy and bundled snipes) precede the training data's first bar
 CREDITS_PER_MB = 20.0                                                     # 2 credits per 0.1 MB, uncompressed
@@ -94,8 +97,9 @@ def parse_create(b: bytes) -> dict | None:
         # after those: token program (32 bytes), then the Mayhem-mode flag. Mayhem curves move their virtual SOL reserve, so their
         # prices are not comparable with a standard curve even though they start on the standard reserves.
         mayhem = int(b[o + 200] != 0) if len(b) > o + 200 else None
+        creator = b58encode(b[o + 96:o + 128])
         return {"mint": mint, "bc": bc, "name": _clean(name, 64), "symbol": _clean(sym, 32), "ts": ts, "vt": vt, "vs": vs, "rt": rt, "supply": sup,
-                "is_mayhem": mayhem}
+                "is_mayhem": mayhem, "creator": creator}
     except (struct.error, ValueError, IndexError):
         return None
 
@@ -110,6 +114,15 @@ def parse_trade(b: bytes) -> dict | None:
         return {"mint": b58encode(b[8:40]), "sol": sol, "tokens": tok, "buy": bool(buy), "ts": ts, "vs": vs, "vt": vt, "rs": rs, "rt": rt}
     except (struct.error, IndexError):
         return None
+
+
+def parse_pool_created(b: bytes) -> str | None:
+    """PumpSwap CreatePoolEvent -> the mint that was paired with SOL, or None."""
+    if b[:8] != POOL_DISC or len(b) < 114 or b58encode(b[82:114]) != SOL_MINT:
+        return None
+    if len(b) > 333 and b[333]:            # the pool's Mayhem-mode flag: the desk does not look at those coins at all
+        return None
+    return b58encode(b[50:82])
 
 
 def parse_curve(b: bytes) -> tuple[int, int, int, int, bool] | None:
@@ -128,13 +141,16 @@ def price_sol(vs: int, vt: int) -> float:
 
 # ---- state per token ------------------------------------------------------------------------------------------------
 class _Tok:
-    __slots__ = ("mint", "bc", "symbol", "name", "created_ts", "p0", "upd", "sid", "watch_until", "subscribed", "t_seen", "extended", "last_rs", "complete", "is_mayhem")
+    __slots__ = ("mint", "bc", "symbol", "name", "created_ts", "p0", "upd", "sid", "watch_until", "subscribed", "t_seen", "extended", "last_rs", "complete", "is_mayhem",
+                 "creator", "dev_sol", "vol", "buys", "sells", "peak")
 
     def __init__(self, c: dict, created_ts: float, t_seen: float, track_s: float):
         self.mint, self.bc, self.symbol, self.name = c["mint"], c["bc"], c["symbol"] or "?", c["name"] or c["symbol"] or "?"
         self.created_ts, self.t_seen = created_ts, t_seen
         self.p0 = price_sol(c["vs"], c["vt"])
         self.is_mayhem = c.get("is_mayhem")
+        self.creator = c.get("creator")
+        self.dev_sol, self.vol, self.buys, self.sells, self.peak = 0.0, 0.0, 0, 0, self.p0
         self.upd: list[tuple] = []                  # (t, virtual_sol, virtual_token, real_sol, complete), in arrival order
         self.sid: int | None = None
         self.subscribed = False
@@ -169,7 +185,9 @@ class HeliusFeed:
         self._req: dict[int, tuple] = {}
         self._rid = 0
         self._ignored: set[str] = set()
+        self._mayhem: set[str] = set()
         self._pending: list[dict] = []
+        self._migrated: list[str] = []
         self._ws = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -319,6 +337,7 @@ class HeliusFeed:
             for t in self._by_mint.values():
                 t.sid, t.subscribed = None, False
         self._rpc("logsSubscribe", [{"mentions": [MINT_AUTHORITY]}, {"commitment": "confirmed"}], ("logs", None))
+        self._rpc("logsSubscribe", [{"mentions": [MIGRATION_ACCOUNT]}, {"commitment": "confirmed"}], ("logs", None))
         now = self._now()
         with self._lock:
             for t in self._by_mint.values():
@@ -412,6 +431,10 @@ class HeliusFeed:
                     events.append(base64.b64decode(line[14:], validate=True))
                 except ValueError:
                     self.stats["truncated_logs"] += 1
+        for mint in filter(None, (parse_pool_created(e) for e in events)):
+            with self._lock:
+                self._migrated.append(mint)
+            self.stats["migrations_seen"] += 1
         creates = [c for c in (parse_create(e) for e in events) if c]
         if not creates:
             return
@@ -421,7 +444,13 @@ class HeliusFeed:
 
     def _new_token(self, c: dict, dev_trades: list[dict], now: float) -> None:
         mint = c["mint"]
-        if mint in self._by_mint or mint in self._ignored:
+        if mint in self._by_mint or mint in self._ignored or mint in self._mayhem:
+            return
+        if c.get("is_mayhem") == 1:                            # dropped here: no subscription, no scanning, no trading
+            if len(self._mayhem) > 50000:
+                self._mayhem.clear()
+            self._mayhem.add(mint)
+            self.stats["mayhem_skipped"] += 1
             return
         self.stats["creates_seen"] += 1
         if (c["vt"], c["vs"]) != (STD_VT, STD_VS) or c["vt"] <= 0 or c["vs"] <= 0:
@@ -437,6 +466,9 @@ class HeliusFeed:
             if tr["vt"] > 0 and tr["vs"] > 0:
                 t.upd.append((ts, tr["vs"], tr["vt"], tr["rs"], False))
                 t.last_rs = tr["rs"]
+                if tr["buy"]:
+                    t.dev_sol += tr["sol"] / 1e9
+                t.peak = max(t.peak, price_sol(tr["vs"], tr["vt"]))
         with self._lock:
             self._by_mint[mint], self._by_bc[t.bc] = t, t
             self._pending.append({"mint": mint})
@@ -460,6 +492,11 @@ class HeliusFeed:
             if t.upd and t.upd[-1][1:4] == (vs, vt, rs):
                 return
             t.upd.append((now, vs, vt, rs, complete))
+            delta = rs - t.last_rs                                  # real SOL in the curve: up = buys, down = sells
+            t.vol += abs(delta) / 1e9
+            t.buys += delta > 0
+            t.sells += delta < 0
+            t.peak = max(t.peak, price_sol(vs, vt))
             t.last_rs, t.complete = rs, complete
         self.stats["acct_updates"] += 1
 
@@ -470,6 +507,8 @@ class HeliusFeed:
                 if t.subscribed and now >= t.watch_until:
                     if not t.extended and now - t.created_ts < 1800.0 and t.last_rs / 1e9 >= self.extend_min_sol and not t.complete:
                         t.extended, t.watch_until = True, t.created_ts + 1800.0     # alive: keep watching to the 30-minute horizon
+                    elif now - t.created_ts < 3 * 3600.0 and t.last_rs / 1e9 >= 30.0 and not t.complete:
+                        t.watch_until = now + 600.0                                 # close to migrating: worth watching for hours
                     else:
                         self._unsubscribe(t)
                 if now - t.created_ts > 5400.0 and not t.subscribed:
@@ -517,7 +556,7 @@ class HeliusFeed:
         return pool in self._by_bc
 
     def knows_mint(self, mint: str) -> bool:
-        return mint in self._by_mint
+        return mint in self._by_mint or mint in self._mayhem
 
     def exact_anchor(self, pool: str) -> bool:
         return pool in self._by_bc
@@ -541,6 +580,24 @@ class HeliusFeed:
                     t.upd.append((now, st[1], st[0], st[3], st[4]))
                     t.last_rs, t.complete = st[3], st[4]
             self._subscribe(t)
+
+    def mint_transfer_fee(self, mint: str) -> float | None:
+        """Token-2022 transfer fee as a fraction (0 if none), or None if it could not be read. One RPC credit."""
+        if self.exhausted:
+            return None
+        self._rpc_calls += 1
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [mint, {"encoding": "jsonParsed"}]}).encode()
+        req = urllib.request.Request(f"https://{WS_HOST}/?api-key={self._key}", data=body, headers={**UA, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                info = json.load(r)["result"]["value"]["data"]["parsed"]["info"]
+            for x in info.get("extensions") or ():
+                if x.get("extension") == "transferFeeConfig":
+                    return float(x["state"]["newerTransferFee"]["transferFeeBasisPoints"]) / 1e4
+            return 0.0
+        except Exception as e:  # noqa: BLE001
+            self._err(e)
+            return None
 
     def _rpc_state(self, bc: str):
         self._rpc_calls += 1
@@ -616,6 +673,41 @@ class HeliusFeed:
             bars[0] = [prev_p, prev_p, prev_p, prev_p, 0.0]
         return [[float(t.created_ts + 60 * k), o * sol, h * sol, lo * sol, c * sol, v * sol] for k, (o, h, lo, c, v) in sorted(bars.items())]
 
+    def migrations(self) -> list[str]:
+        """Mints that have migrated since the last call."""
+        with self._lock:
+            out, self._migrated = self._migrated, []
+        return out
+
+    def states(self) -> list[dict]:
+        """Every watched token as it stands now (from memory, costs nothing)."""
+        now = self._now()
+        out = []
+        with self._lock:
+            for t in self._by_mint.values():
+                if not t.subscribed and now - t.created_ts > 1800.0:
+                    continue
+                price, v_sol, progress = t.p0, STD_VS / 1e9, 0.0
+                if t.upd:
+                    _, vs, vt, _rs, _c = t.upd[-1]
+                    price, v_sol = price_sol(vs, vt), vs / 1e9
+                    progress = min(max((STD_VT - vt) / CURVE_TOKENS, 0.0), 1.0)
+                price_1m, vol_1m, n_1m, later = t.p0, 0.0, 0, None
+                for u in reversed(t.upd):
+                    if later is not None:
+                        vol_1m += abs(later[3] - u[3]) / 1e9
+                        n_1m += 1
+                    if u[0] < now - 60.0:
+                        price_1m = price_sol(u[1], u[2])
+                        break
+                    later = u
+                out.append({"mint": t.mint, "symbol": t.symbol, "name": t.name, "creator": t.creator, "dev_sol": t.dev_sol,
+                            "is_mayhem": t.is_mayhem, "created_ts": t.created_ts, "age_s": now - t.created_ts, "price": price,
+                            "p0": t.p0, "price_1m": price_1m, "peak": t.peak, "v_sol": v_sol, "progress": progress,
+                            "complete": t.complete, "vol_sol": t.vol, "vol_1m": vol_1m, "trades": len(t.upd), "trades_1m": n_1m,
+                            "buys": t.buys, "sells": t.sells})
+        return out
+
     # ---- reporting ---------------------------------------------------------------------------------------------------------
     def status(self) -> dict:
         with self._lock:
@@ -623,7 +715,7 @@ class HeliusFeed:
             n = len(self._by_mint)
         return {"source": "helius", "connected": self.connected, "healthy": self.healthy, "tracked": n, "subscribed": subs,
                 "credits_today": round(self.credits_today), "daily_budget": round(self.daily_budget),
-                "launches_seen": self.stats["creates_seen"], "acct_updates": self.stats["acct_updates"],
+                "launches_seen": self.stats["creates_seen"], "mayhem_skipped": self.stats["mayhem_skipped"], "acct_updates": self.stats["acct_updates"],
                 "reconnects": self.stats["reconnects"], "nonstandard_curve": self.stats["nonstandard_curve"],
                 "budget_stopped": self.exhausted, "last_error": secrets.scrub(self.last_error) or None}
 
@@ -667,6 +759,12 @@ class FallbackFeed:
     def watch(self, pool: str, until: float) -> None:
         self.primary.watch(pool, until)
 
+    def states(self) -> list[dict]:
+        return self.primary.states()
+
+    def migrations(self) -> list[str]:
+        return self.primary.migrations()
+
     def candle_budget(self, default: int) -> int:
         return max(default, 200) if self.primary.healthy else default
 
@@ -674,7 +772,9 @@ class FallbackFeed:
         self.primary.tick()
         rows = self.primary.new_pump_pools(pages)
         if self._use_gecko():
-            rows = rows + [r for r in self.fallback.new_pump_pools(pages) if not self.primary.knows_mint(r["token"])]
+            rows = rows + [r for r in self.fallback.new_pump_pools(pages) if not self.primary.knows_mint(r["token"])
+                           # GeckoTerminal has no Mayhem flag, but those coins have twice the usual supply
+                           and not (r.get("fdv_usd") and r.get("price_usd") and r["fdv_usd"] / r["price_usd"] > 1.5e9)]
         return rows
 
     def exact_anchor(self, pool: str) -> bool:

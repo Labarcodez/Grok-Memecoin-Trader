@@ -103,6 +103,10 @@ class Darwin(Agent):
         self._seen_closed = len(cl)
         sage = ctx.agents.get("S.A.G.E")
         for c in new:
+            if (c.get("meta") or {}).get("lane") == "trench":     # the trench desk learns from these itself
+                self.lives[-1]["trades"] += 1
+                self.lives[-1]["pnl_usd"] += float(c["pnl_usd"])
+                continue
             ret = float(c["ret_net"])
             rec = ctx.records.get(c["case"], {})
             vl = rec.get("valuation") or {}

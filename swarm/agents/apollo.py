@@ -75,7 +75,8 @@ class Apollo(Agent):
                 f = ctx.broker.buy(o["case"], o["mint"], tok.symbol, o["usd"], spot, v, ctx.now(), stop_pct=o["stop"], venue=venue,
                                    reason="entry", meta={"creator_id": ctx.records.get(o["case"], {}).get("meta", {}).get("creator_id"),
                                                          "category": ctx.records.get(o["case"], {}).get("narrative", {}).get("category", "other"),
-                                                         "T": ctx.records.get(o["case"], {}).get("T")})
+                                                         "T": ctx.records.get(o["case"], {}).get("T"),
+                                                         "ai": (ctx.records.get(o["case"], {}).get("ai_review") or {}).get("stance")})
             except (InsufficientCash, ValueError) as e:
                 self.say("note", {"text": f"{tok.symbol}: buy refused: {e}"}, corr=o["case"])
                 return

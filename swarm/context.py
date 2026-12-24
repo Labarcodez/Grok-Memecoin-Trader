@@ -42,7 +42,7 @@ class Ctx:
         out = {}
         for p in self.broker.positions.values():
             t = self.market.get(p.mint)
-            if t is not None and t.n:
+            if t is not None and (t.n or t.live_spot):
                 out[p.mint] = t.mark_price(self.now(), interp=bool(self.flags.get("parity")))
         return out
 
