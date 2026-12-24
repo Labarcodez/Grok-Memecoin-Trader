@@ -225,3 +225,6 @@ svg.cal{width:100%;max-width:420px;height:auto;display:block;background:#100b08;
 .pad.bonk, .pad.stonkfun, .pad.bags { opacity: 1; font-weight: 700; }
 .tbl .badge.TRENCH { display: block; width: max-content; margin-top: 2px; }
 @media (max-width: 1150px) { .grid.g2 { grid-template-columns: 1fr; } }
+.pxbar { justify-content: space-between; }
+.pxbar input[type=text] { flex: 0 1 260px; }
+.tbl tr.held td { background: #24170b; }

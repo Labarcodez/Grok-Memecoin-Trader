@@ -4,6 +4,7 @@ import base64
 import json
 import struct
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -292,3 +293,12 @@ def test_desk_decides_on_chain_bars(feed, tmp_path):
     assert list(tok.cols["off"][:2]) == [0.0, 60.0] and tok.n == 2                          # bars 0 and 1 are closed at T=120
     assert tok.meta["trades_by_T"] >= 5 and ctx.funnel["rejected_inactive"] == 0
     assert eng.stats["step_errors"] == 0, eng.stats.get("last_error")
+
+
+def test_a_held_coin_stays_subscribed(feed):
+    """``keep`` is how an open paper position goes on getting live prices past the normal watch window."""
+    with feed._lock:
+        t = SimpleNamespace(mint="M", subscribed=True, watch_until=0.0)
+        feed._by_mint["M"] = t
+    feed.keep(["M", "unknown"])
+    assert t.watch_until > feed._now()

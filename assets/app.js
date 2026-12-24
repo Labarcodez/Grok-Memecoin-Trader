@@ -1,5 +1,6 @@
 /* NIGHT SNIPER // SWARM dashboard. Vanilla JS, no dependencies.
- * Everything on screen comes from data/state.json (written by the J.A.R.V.I.S agent) - nothing is generated in the browser.
+ * Everything on screen comes from data/state.json (written by the J.A.R.V.I.S agent) and, on your own machine, from
+ * data/prices.json (prices every second, written by swarm/ticker.py) - no price or result is made up in the browser.
  * Token names and symbols are untrusted text from the chain: they are only ever inserted with textContent. */
 (function () {
 'use strict';
@@ -67,6 +68,7 @@ const S = {
   src: 'live', state: null, frames: null, fi: -1, playing: false, tab: 'desk', trendWin: '1H', botTab: 'tx',
   hideKinds: new Set(['outcome', 'heartbeat']), onlyAgents: new Set(), q: '', rightPane: 'feed', selCase: null, openMsgs: new Set(),
   parity: null, archive: null, agentNames: [], error: null, lastLoad: 0, tradeSel: null,
+  px: null, pxStage: 'all', pxq: '', pxSeen: new Map(),
 };
 const TABS = [['desk', 'Desk'], ['bus', 'Agent bus'], ['trades', 'Trades'], ['agents', 'Agents'], ['evidence', 'Evidence'], ['learning', 'Learning'], ['minds', 'Minds'], ['archive', 'Grok archive']];
 
@@ -87,6 +89,7 @@ async function load(initial) {
       if (!S.frames) { try { const f = await jget(CFG.replay + 'frames.json'); S.frames = f.frames || []; if (S.fi < 0 && S.frames.length) S.fi = busiestFrame(S.frames); } catch (e) { S.frames = []; } }
     }
     S.state = st;
+    mergePrices();
     S.agentNames = ((st.network || {}).nodes || []).map(n => n.name);
     if (initial) {
       try { S.parity = await jget('data/parity.json'); } catch (e) { /* optional */ }
@@ -113,10 +116,96 @@ function desk() {
 }
 const sol = () => (S.state && S.state.meta.sol_usd_assumed) || 60;
 
+// ---------------------------------------------------------------- live prices (data/prices.json, once a second)
+F.px = (x) => { x = num(x); if (x == null || x <= 0) return '–'; return '$' + (x >= 1 ? x.toFixed(2) : x.toFixed(Math.min(14, Math.ceil(-Math.log10(x)) + 3))); };
+const pxFresh = () => S.src === 'live' && S.px && Date.now() / 1000 - S.px.t < 10;
+function mergePrices() {                  // newer prices win over the ones in the slower state file
+  if (!pxFresh() || !S.state) return;
+  (S.state.positions || []).forEach(p => { const q = S.px.positions[p.case]; if (q) Object.assign(p, { price: q.price, mcap_usd: q.mcap_usd, value_usd: q.value_usd, pnl_usd: q.pnl_usd, pnl_pct: q.pnl_pct }); });
+  const b = S.state.balance, n = S.px.balance;
+  if (b) Object.assign(b, { equity_usd: n.equity_usd, pnl_usd: n.pnl_usd, multiple: n.multiple });
+}
+async function loadPrices() {
+  if (S.src !== 'live' || !ISLOCAL || document.hidden) return;
+  try { const d = await jget('data/prices.json'); if (d && d.rows && (!S.px || d.t >= S.px.t)) S.px = d; } catch (e) { /* the desk is not writing it: keep what we have */ }
+  mergePrices();
+  paint();
+  tickStatus();
+}
+// elements that carry a live number say which one: data-live = kind, data-key = position case or coin mint
+const liveEl = (el, kind, key) => { el.setAttribute('data-live', kind); el.setAttribute('data-key', key || ''); return el; };
+const tone = (el, x) => { el.classList.toggle('up', x >= 0); el.classList.toggle('dn', x < 0); };
+const balanceLine = (b) => `${(b.multiple || 0).toFixed(2)}× from ${F.usd(b.start_usd, 0)} · ${b.n_trades} trades · ${b.wins}W/${b.losses}L · ${F.sgn(b.pnl_usd)}`;
+function paint() {
+  if (!S.state || S.src !== 'live') return;
+  const pos = {}; (S.state.positions || []).forEach(p => { pos[p.case] = p; });
+  const mcap = new Map(); if (S.px) S.px.rows.forEach(r => mcap.set(r[0], r[5]));
+  const b = S.state.balance;
+  document.querySelectorAll('[data-live]').forEach(el => {
+    const kind = el.getAttribute('data-live'), key = el.getAttribute('data-key'), p = pos[key];
+    if (kind === 'equity') { el.textContent = F.usd(b.equity_usd); tone(el, b.pnl_usd || 0); }
+    else if (kind === 'balance') el.textContent = balanceLine(b);
+    else if (kind === 'mcap') { if (mcap.has(key)) el.textContent = '$' + F.k(mcap.get(key)); }
+    else if (!p) return;
+    else if (kind === 'rowpnl') { el.textContent = F.sgn(p.pnl_usd) + ' · ' + F.pct(p.pnl_pct); tone(el, p.pnl_usd); }
+    else if (kind === 'pnl') { el.textContent = F.sgn(p.pnl_usd); tone(el, p.pnl_usd); }
+    else if (kind === 'pct') { el.textContent = F.pct(p.pnl_pct); tone(el, p.pnl_pct); }
+    else if (kind === 'pct2') { el.textContent = F.pct(p.pnl_pct, 2); tone(el, p.pnl_pct); }
+    else if (kind === 'now') el.textContent = '$' + F.k(p.mcap_usd);
+    else if (kind === 'value') el.textContent = F.usd(p.value_usd);
+    else if (kind === 'entrynow') el.textContent = '$' + F.k(p.entry_mcap_usd) + ' → $' + F.k(p.mcap_usd);
+    else if (kind === 'valuecost') el.textContent = F.usd(p.value_usd) + ' / ' + F.usd(p.cost_usd);
+  });
+  paintPriceRows();
+}
+
+const PX_STAGES = [['all', 'All'], ['held', 'Holding'], ['new', 'New'], ['almost', 'Almost migrated'], ['migrated', 'Migrated'], ['older', 'Older']];
+function priceRows() {
+  if (!S.px) return [];
+  const q = S.pxq.trim().toLowerCase();
+  return S.px.rows.filter(r => (S.pxStage === 'all' || (S.pxStage === 'held' ? r[10] : r[3] === S.pxStage))
+    && (!q || String(r[1]).toLowerCase().indexOf(q) >= 0 || r[0].toLowerCase().indexOf(q) >= 0))
+    .sort((a, b) => (b[10] ? 1 : 0) - (a[10] ? 1 : 0) || (b[9] || 0) - (a[9] || 0) || (a[0] < b[0] ? -1 : 1));   // held first, then newest
+}
+function paintPriceRows() {
+  const body = document.getElementById('pxbody');
+  if (!body) return;
+  const all = priceRows(), rows = all.slice(0, 600), now = Date.now() / 1000;
+  const note = document.getElementById('pxnote');
+  if (note) note.textContent = !S.px ? 'waiting for the desk to write data/prices.json (it needs the version of the desk that has live prices)'
+    : (pxFresh() ? 'updated ' : 'NOT UPDATING since ') + F.hms(S.px.t) + ' · ' + F.n(all.length) + ' coins' + (all.length > rows.length ? ', showing 600: search to narrow' : '');
+  const held = S.px ? S.px.positions : {};
+  body.textContent = '';
+  add(body, rows.map(r => {
+    const [mint, sym, pad, stage, price, mc, chg, curve, moved, , kase] = r;
+    const last = S.pxSeen.get(mint), flash = last == null || last[0] === price ? (last ? last[1] : '') : price > last[0] ? 'up' : 'dn';
+    S.pxSeen.set(mint, [price, flash]);
+    const mine = kase ? held[kase] : null;
+    return h('tr', { class: kase ? 'click held' : '', title: mint, onclick: kase ? () => openCase(kase) : null },
+      h('td', null, String(sym), ' ', h('span', { class: 'pad ' + (pad || 'pump'), text: padName(pad) })),
+      h('td', { class: 'num ' + (mine ? (mine.pnl_usd >= 0 ? 'up' : 'dn') : ''), text: mine ? F.sgn(mine.pnl_usd) + ' · ' + F.pct(mine.pnl_pct) : '' }),
+      h('td', { class: 'num ' + flash, text: F.px(price) }), h('td', { class: 'num', text: '$' + F.k(mc) }),
+      h('td', { class: 'num ' + (!chg ? 'dim' : chg > 0 ? 'up' : 'dn'), text: chg == null ? '–' : F.pct(chg) }),
+      h('td', { class: 'dim', text: stage === 'almost' ? 'almost migrated' : stage }),
+      h('td', { class: 'num', text: curve == null ? '–' : curve + '%' }), h('td', { class: 'num dim', text: F.dur(Math.max(0, now - moved)) + ' ago' }));
+  }));
+}
+function pricesPanel() {
+  const tbody = h('tbody', { id: 'pxbody' });
+  return panel('Live prices', 'every coin the desk watches, once a second · newest first, your holdings on top', h('div', null,
+    h('div', { class: 'filters pxbar' },
+      h('div', { class: 'seg' }, PX_STAGES.map(([k, l]) => h('button', { class: S.pxStage === k ? 'on' : '', onclick: () => { S.pxStage = k; render(); }, text: l }))),
+      h('input', { id: 'pxq', type: 'text', placeholder: 'search a coin…', value: S.pxq, oninput: (e) => { S.pxq = e.target.value; paintPriceRows(); } })),
+    h('div', { class: 'note', id: 'pxnote', style: 'margin:6px 0' }),
+    h('div', { class: 'scroll', style: 'max-height:440px' }, h('table', { class: 'tbl' },
+      h('thead', null, h('tr', null, ['TOKEN', 'YOUR P/L', 'PRICE', 'MARKET CAP', '1 MIN', 'STAGE', 'CURVE', 'PRICE MOVED'].map((x, i) => h('th', { class: i && x !== 'STAGE' ? 'num' : '', text: x })))),
+      tbody))), { live: pxFresh() });
+}
+
 // ---------------------------------------------------------------- shell
 function render() {
   const app = document.getElementById('app');
-  const ae = document.activeElement, keepFocus = ae && ae.id === 'q' ? ae.selectionStart : null;
+  const ae = document.activeElement, focusId = ae && (ae.id === 'q' || ae.id === 'pxq') ? ae.id : null, keepFocus = focusId ? ae.selectionStart : null;
   const SCROLLERS = '.feed, .thread, .cards, .scroll, .livefeed';
   const keep = { y: window.scrollY, tab: S.drawnTab, tops: Array.from(document.querySelectorAll(SCROLLERS), x => x.scrollTop) };
   S.drawnTab = S.tab;
@@ -130,11 +219,12 @@ function render() {
   app.appendChild(body);
   ({ desk: tabDesk, bus: tabBus, trades: tabTrades, agents: tabAgents, evidence: tabEvidence, learning: tabLearning, minds: tabMinds, archive: tabArchive }[S.tab] || tabDesk)(body, d);
   if (S.src === 'replay' && S.frames && S.frames.length && S.tab === 'desk') app.appendChild(replayBar());
+  paint();
   requestAnimationFrame(() => {
     window.scrollTo(0, keep.y);
     if (keep.tab === S.tab) document.querySelectorAll(SCROLLERS).forEach((x, i) => { if (keep.tops[i]) x.scrollTop = keep.tops[i]; });
     drawCharts();
-    if (keepFocus != null) { const q = document.getElementById('q'); if (q) { q.focus(); q.setSelectionRange(keepFocus, keepFocus); } }
+    if (keepFocus != null) { const q = document.getElementById(focusId); if (q) { q.focus(); q.setSelectionRange(keepFocus, keepFocus); } }
   });
 }
 
@@ -158,8 +248,8 @@ function header(d) {
         h('span', { class: 'chip ' + ({ negative: 'bad', positive: 'good' }[e.status] || 'warn'), text: 'edge: ' + (e.status || 'collecting') }),
         h('span', { class: 'chip', style: 'cursor:pointer', onclick: () => { const u = new URL(location.href); u.searchParams.set('src', live ? 'replay' : 'live'); location.href = u; }, text: live ? 'view replay →' : 'view live →' }))),
     h('div', { class: 'bal' }, h('div', { class: 'lbl', text: 'PAPER BALANCE' }),
-      h('div', { class: 'big ' + (up ? 'up' : 'dn'), text: F.usd(b.equity_usd) }),
-      h('div', { class: 'meta', text: `${(b.multiple || 0).toFixed(2)}× from ${F.usd(b.start_usd, 0)} · ${b.n_trades} trades · ${b.wins}W/${b.losses}L · ${F.sgn(b.pnl_usd)}` })));
+      liveEl(h('div', { class: 'big ' + (up ? 'up' : 'dn'), text: F.usd(b.equity_usd) }), 'equity'),
+      liveEl(h('div', { class: 'meta', text: balanceLine(b) }), 'balance')));
 }
 
 function strip(d) {
@@ -190,6 +280,7 @@ function tabDesk(body, d) {
   if (live) body.appendChild(h('div', { class: 'statusline', id: 'statusline' }));
   body.appendChild(h('div', { class: 'grid g2' }, myTradesPanel(d), liveFeedPanel(d)));
   body.appendChild(h('div', { style: 'height:12px' }));
+  if (live) { body.appendChild(pricesPanel()); body.appendChild(h('div', { style: 'height:12px' })); }
   if (S.state.trenches) { body.appendChild(trenchPanel(S.state.trenches)); body.appendChild(h('div', { style: 'height:12px' })); }
   const ai = S.state.llm;
   if (ai && ai.on) { body.appendChild(aiPanel(ai)); body.appendChild(h('div', { style: 'height:12px' })); }
@@ -213,7 +304,7 @@ const STAGE_SHORT = { new: 'new', almost: 'almost', migrated: 'migrated' };
 const laneTag = (x) => x.stage ? h('span', { class: 'badge TRENCH', title: 'trench buy (' + STAGE_NAME[x.stage] + ', ' + x.style + ' exit): no entry rules, the desk is learning what to buy', text: (x.pad ? padName(x.pad) + ' · ' : '') + STAGE_SHORT[x.stage] + ' · ' + x.style }) : null;
 
 function trenchPanel(t) {
-  const coin = (c, stage) => h('div', { class: 'tcoin' }, h('b', { text: c.symbol }), h('span', { class: 'pad ' + (c.pad || 'pump'), text: padName(c.pad) }), h('span', { text: '$' + F.k(c.mcap_usd) }),
+  const coin = (c, stage) => h('div', { class: 'tcoin' }, h('b', { text: c.symbol }), h('span', { class: 'pad ' + (c.pad || 'pump'), text: padName(c.pad) }), liveEl(h('span', { text: '$' + F.k(c.mcap_usd) }), 'mcap', c.mint),
     h('span', { class: 'dim', text: stage === 'migrated' ? F.dur(c.ago_s) + ' ago' : stage === 'almost' ? c.curve + '% full' : F.dur(c.age_s) + ' old' }));
   const pads = t.pads ? ' · other launchpads tracked: ' + Object.keys(PAD_NAME).map(k => PAD_NAME[k] + ' ' + ((t.pads.coins || {})[k] || 0)).join(', ') : '';
   const taught = t.past_coins ? 'started with lessons from ' + F.n(t.past_coins) + ' past coins · ' : '';
@@ -232,7 +323,7 @@ function myTradesPanel(d) {
   const open = d.positions || [], closed = (d.trades || S.state.trades || []).slice(0, 25);
   const rows = open.map(p => h('tr', { class: 'click', onclick: () => openCase(p.case) },
     h('td', null, h('span', { class: 'badge HOLDING', text: 'OPEN' })), h('td', null, p.symbol + ' ', laneTag(p)), h('td', { class: 'num', text: F.usd(p.cost_usd) }),
-    h('td', { class: 'num ' + (p.pnl_usd >= 0 ? 'up' : 'dn'), text: F.sgn(p.pnl_usd) + ' · ' + F.pct(p.pnl_pct) }), h('td', { class: 'num', text: F.dur(p.hold_s) })))
+    liveEl(h('td', { class: 'num ' + (p.pnl_usd >= 0 ? 'up' : 'dn'), text: F.sgn(p.pnl_usd) + ' · ' + F.pct(p.pnl_pct) }), 'rowpnl', p.case), h('td', { class: 'num', text: F.dur(p.hold_s) })))
     .concat(closed.map(t => h('tr', { class: 'click', onclick: () => openCase(t.case) },
       h('td', { class: 'dim', text: F.hms(t.closed_t) }), h('td', null, t.symbol + ' ', laneTag(t)), h('td', { class: 'num', text: F.usd(t.cost_usd) }),
       h('td', { class: 'num ' + (t.pnl_usd >= 0 ? 'up' : 'dn'), text: F.sgn(t.pnl_usd) + ' · ' + F.pct(t.ret) }), h('td', { class: 'num', text: F.dur(t.hold_s) + ' · ' + String(t.reason).replace(/_/g, ' ') }))));
@@ -284,6 +375,7 @@ function tickStatus() {
   else if (st.trenches) { const n = st.trenches.stages; next = 'trench buys: ' + (n.new.buys + n.almost.buys + n.migrated.buys) + ' since it started learning'; }
   else next = 'trench buying is off: only the model strategy trades';
   bits.push(h('span', { text: next }));
+  if (ISLOCAL && S.src === 'live') bits.push(pxFresh() ? h('span', { class: 'up', text: 'prices live' }) : h('span', { class: 'amb', text: 'prices not live' }));
   if (st.llm && st.llm.on) bits.push(h('span', { class: st.llm.ok ? '' : 'amb', text: 'AI review: ' + st.llm.label }));
   el.textContent = '';
   add(el, bits);
@@ -318,7 +410,7 @@ function tokCard(c) {
     h('div', { style: 'min-width:0' },
       h('div', { class: 's' }, h('span', { class: 'sym', text: c.symbol || F.short(c.mint) }), c.mayhem ? h('span', { class: 'badge MAYHEM', title: 'Mayhem-mode launch: the desk never buys these', text: 'MAYHEM' }) : null, c.status ? h('span', { class: 'badge ' + c.status, text: c.status }) : null, c.T ? h('span', { class: 'dim mono', style: 'font-size:10px', text: 'T' + c.T }) : null),
       h('div', { class: 'nm', text: c.name || '' }),
-      h('div', { class: 'm' }, h('span', null, 'MC ', h('b', { text: c.mcap_usd != null ? '$' + F.k(c.mcap_usd) : '–' })), h('span', null, 'VOL ', h('b', { text: c.vol_usd != null ? '$' + F.k(c.vol_usd) : '–' })),
+      h('div', { class: 'm' }, h('span', null, 'MC ', liveEl(h('b', { text: c.mcap_usd != null ? '$' + F.k(c.mcap_usd) : '–' }), 'mcap', c.mint)), h('span', null, 'VOL ', h('b', { text: c.vol_usd != null ? '$' + F.k(c.vol_usd) : '–' })),
         h('span', null, 'TX ', h('b', { text: c.tx != null ? F.n(c.tx) : '–' })), c.p_grad != null ? h('span', null, 'P(GRAD) ', h('b', { class: 'amb', text: (c.p_grad * 100).toFixed(1) + '%' })) : null),
       c.why ? h('div', { class: 'dim', style: 'font-size:10.5px;margin-top:3px;font-family:var(--mono)', text: (c.fail ? c.fail + ': ' : '') + c.why }) : null,
       c.curve != null ? h('div', { class: 'curvebar' }, h('i', { style: `width:${Math.min(100, c.curve)}%` })) : null),
@@ -355,10 +447,10 @@ function ticket(f, pos) {
   const up = (pos.pnl_pct || 0) >= 0;
   return h('div', { class: 'ticket' },
     h('div', { class: 'row' }, h('span', { text: 'AUTO · paper market order' }), h('span', { class: 'dim', text: 'no MEV, no failed txs modelled' })),
-    h('div', { class: 'pnlbig ' + (up ? 'up' : 'dn'), text: F.pct(pos.pnl_pct, 2) }),
-    h('div', { class: 'row' }, h('span', { text: 'Entry MC → now' }), h('b', { text: '$' + F.k(pos.entry_mcap_usd) + ' → $' + F.k(pos.mcap_usd) })),
-    h('div', { class: 'row' }, h('span', { text: 'Value / cost' }), h('b', { text: F.usd(pos.value_usd) + ' / ' + F.usd(pos.cost_usd) })),
-    h('div', { class: 'row' }, h('span', { text: 'PnL' }), h('b', { class: up ? 'up' : 'dn', text: F.sgn(pos.pnl_usd) })),
+    liveEl(h('div', { class: 'pnlbig ' + (up ? 'up' : 'dn'), text: F.pct(pos.pnl_pct, 2) }), 'pct2', pos.case),
+    h('div', { class: 'row' }, h('span', { text: 'Entry MC → now' }), liveEl(h('b', { text: '$' + F.k(pos.entry_mcap_usd) + ' → $' + F.k(pos.mcap_usd) }), 'entrynow', pos.case)),
+    h('div', { class: 'row' }, h('span', { text: 'Value / cost' }), liveEl(h('b', { text: F.usd(pos.value_usd) + ' / ' + F.usd(pos.cost_usd) }), 'valuecost', pos.case)),
+    h('div', { class: 'row' }, h('span', { text: 'PnL' }), liveEl(h('b', { class: up ? 'up' : 'dn', text: F.sgn(pos.pnl_usd) }), 'pnl', pos.case)),
     h('div', { class: 'row' }, h('span', { text: 'Held / curve' }), h('b', { text: F.dur(pos.hold_s) + ' / ' + (pos.curve != null ? pos.curve.toFixed(0) + '%' : '–') })),
     h('div', { class: 'row' }, h('span', { text: 'Stop price' }), h('b', { class: 'mono', text: pos.stop_price != null ? pos.stop_price.toExponential(3) : '–' })));
 }
@@ -398,8 +490,8 @@ function bottomPanel(d) {
   } else if (S.botTab === 'pos') {
     const ps = d.positions || [];
     body = h('div', { class: 'cards' }, ps.length ? ps.map(p => h('div', { class: 'tc', onclick: () => openCase(p.case) }, avatar(p.symbol, p.mint),
-      h('div', null, h('div', { class: 's' }, h('span', { class: 'sym', text: p.symbol }), h('span', { class: 'badge HOLDING', text: 'HOLDING' }), laneTag(p)), h('div', { class: 'm' }, h('span', null, 'entry $', h('b', { text: F.k(p.entry_mcap_usd) })), h('span', null, 'now $', h('b', { text: F.k(p.mcap_usd) })), h('span', null, F.dur(p.hold_s)))),
-      h('div', { class: 'r' }, h('div', { class: (p.pnl_pct >= 0 ? 'up' : 'dn'), text: F.pct(p.pnl_pct) }), h('div', { text: F.sgn(p.pnl_usd) })))) : h('div', { class: 'empty', text: 'No open positions.' }));
+      h('div', null, h('div', { class: 's' }, h('span', { class: 'sym', text: p.symbol }), h('span', { class: 'badge HOLDING', text: 'HOLDING' }), laneTag(p)), h('div', { class: 'm' }, h('span', null, 'entry $', h('b', { text: F.k(p.entry_mcap_usd) })), h('span', null, 'now ', liveEl(h('b', { text: '$' + F.k(p.mcap_usd) }), 'now', p.case)), h('span', null, F.dur(p.hold_s)))),
+      h('div', { class: 'r' }, liveEl(h('div', { class: (p.pnl_pct >= 0 ? 'up' : 'dn'), text: F.pct(p.pnl_pct) }), 'pct', p.case), liveEl(h('div', { text: F.sgn(p.pnl_usd) }), 'pnl', p.case)))) : h('div', { class: 'empty', text: 'No open positions.' }));
   } else {
     const la = d.launchers || st.launchers || [];
     body = h('div', { class: 'scroll', style: 'max-height:300px' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['CREATOR', 'LAUNCHES (12H)', 'PAST TOKENS', 'PAST RUGS'].map((x, i) => h('th', { class: i ? 'num' : '', text: x })))),
@@ -578,9 +670,9 @@ function tabTrades(body) {
   body.appendChild(h('div', { class: 'grid g2' },
     panel('How trades ended', 'exit reasons from M.E.R.C.U.R.Y', h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['REASON', 'N', 'WIN', 'MEAN RET'].map((x, i) => h('th', { class: i ? 'num' : '', text: x })))),
       h('tbody', null, Object.keys(by).sort((a, c) => by[c].n - by[a].n).map(k => h('tr', null, h('td', { text: k }), h('td', { class: 'num', text: by[k].n }), h('td', { class: 'num', text: F.pct0(by[k].w / by[k].n, 0) }), h('td', { class: 'num ' + (by[k].sum >= 0 ? 'up' : 'dn'), text: F.pct(by[k].sum / by[k].n) })))))),
-    panel('Open positions', 'marked at the feed price, net of exit costs', h('div', { class: 'cards', style: 'max-height:240px' }, (st.positions || []).length ? st.positions.map(p => h('div', { class: 'tc', onclick: () => openCase(p.case) }, avatar(p.symbol, p.mint),
-      h('div', null, h('div', { class: 's', text: p.symbol }), h('div', { class: 'm' }, h('span', null, 'cost ', h('b', { text: F.usd(p.cost_usd) })), h('span', null, 'value ', h('b', { text: F.usd(p.value_usd) })), h('span', { text: F.dur(p.hold_s) }))),
-      h('div', { class: 'r' }, h('div', { class: p.pnl_pct >= 0 ? 'up' : 'dn', text: F.pct(p.pnl_pct) })))) : h('div', { class: 'empty', text: 'Flat: no open positions.' })))));
+    panel('Open positions', 'marked at the latest price, before the selling fee', h('div', { class: 'cards', style: 'max-height:240px' }, (st.positions || []).length ? st.positions.map(p => h('div', { class: 'tc', onclick: () => openCase(p.case) }, avatar(p.symbol, p.mint),
+      h('div', null, h('div', { class: 's', text: p.symbol }), h('div', { class: 'm' }, h('span', null, 'cost ', h('b', { text: F.usd(p.cost_usd) })), h('span', null, 'value ', liveEl(h('b', { text: F.usd(p.value_usd) }), 'value', p.case)), h('span', { text: F.dur(p.hold_s) }))),
+      h('div', { class: 'r' }, liveEl(h('div', { class: p.pnl_pct >= 0 ? 'up' : 'dn', text: F.pct(p.pnl_pct) }), 'pct', p.case)))) : h('div', { class: 'empty', text: 'Flat: no open positions.' })))));
   body.appendChild(h('div', { style: 'height:12px' }));
   const sel = S.tradeSel && trades.find(t => t.case === S.tradeSel);
   body.appendChild(panel('Every paper trade', `${trades.length} shown (newest first) · full history is in data/trade_log.jsonl · click a row for the chart and what the bots said`, h('div', null,
@@ -789,4 +881,5 @@ window.addEventListener('resize', () => { clearTimeout(S._rt); S._rt = setTimeou
 load(true);
 setInterval(() => { if (S.src === 'live' && !document.hidden) load(false); }, CFG.pollMs);
 setInterval(tickStatus, 1000);
+setInterval(loadPrices, 1000);
 })();

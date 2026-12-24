@@ -12,6 +12,7 @@ llm.env
 /live/
 # files a local `swarm.cli run` writes into data/ (the live state is published on the `data` branch instead)
 data/state.json
+data/prices.json
 data/trade_log.jsonl
 data/policy.json
 data/policy_history.jsonl

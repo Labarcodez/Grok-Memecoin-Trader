@@ -131,6 +131,8 @@ python -m pytest tests -q                    # 55 desk tests (plus 43 in ml/test
 
 The dashboard is static, so any static host works (GitHub Pages, or `python -m http.server`). It shows live data when it can find a `state.json` that a run has written, and otherwise the bundled historical replay, clearly labelled **REPLAY**. Add `?src=replay` to force the replay.
 
+**Live prices (your own machine only):** during a run on the Helius feed the desk also rewrites `data/prices.json` every second, and the Desk tab shows every watched coin's price, market cap and one-minute change, with your profit or loss on what you hold. pump.fun curve prices are streamed; Bonk, StonkFun, Bags and migrated coins are polled every few seconds. Profit is marked before the selling fee.
+
 **Keep it running from GitHub:** `.github/workflows/swarm-live.yml` runs the loop for ~6 hours at a time and publishes `state.json` to an orphan `data` branch that the dashboard reads. Details and limits are in `docs/RUNBOOK.md`. I could not run that workflow from where I built this, so treat it as unproven until its first run succeeds.
 
 **Optional LLM layer:** set `SWARM_LLM_MODEL` and `SWARM_LLM_API_KEY` (or `XAI_API_KEY`) as environment variables or GitHub secrets. The language model only writes notes and structured opinions; it cannot place or size an order. Without it the swarm runs rules-only and the ML models still score everything.

@@ -568,18 +568,31 @@ class HeliusFeed:
             if t is not None:
                 t.watch_until = max(t.watch_until, until)
 
+    def keep(self, mints) -> None:
+        """Coins with an open paper position: stay subscribed for as long as they are held, however old they are."""
+        wanted, now = set(mints), self._now()
+        with self._lock:
+            held = [t for t in self._by_mint.values() if t.mint in wanted]
+        for t in held:
+            t.watch_until = max(t.watch_until, now + 120.0)
+            if not t.subscribed and self.connected:
+                self._resubscribe(t, now)
+
     def _want(self, t: _Tok, now: float) -> None:
         """A held / pending position needs live data past the normal watch window: re-subscribe and take the current state once."""
         if now - t.created_ts > 1800.0 + 600.0:
             return
         t.watch_until = max(t.watch_until, now + 900.0)
         if not t.subscribed and self.connected:
-            st = self._rpc_state(t.bc)
-            if st:
-                with self._lock:
-                    t.upd.append((now, st[1], st[0], st[3], st[4]))
-                    t.last_rs, t.complete = st[3], st[4]
-            self._subscribe(t)
+            self._resubscribe(t, now)
+
+    def _resubscribe(self, t: _Tok, now: float) -> None:
+        st = self._rpc_state(t.bc)
+        if st:
+            with self._lock:
+                t.upd.append((now, st[1], st[0], st[3], st[4]))
+                t.last_rs, t.complete = st[3], st[4]
+        self._subscribe(t)
 
     def mint_transfer_fee(self, mint: str) -> float | None:
         """Token-2022 transfer fee as a fraction (0 if none), or None if it could not be read. One RPC credit."""
@@ -704,7 +717,7 @@ class HeliusFeed:
                 out.append({"mint": t.mint, "symbol": t.symbol, "name": t.name, "creator": t.creator, "dev_sol": t.dev_sol,
                             "is_mayhem": t.is_mayhem, "created_ts": t.created_ts, "age_s": now - t.created_ts, "price": price,
                             "p0": t.p0, "price_1m": price_1m, "peak": t.peak, "v_sol": v_sol, "progress": progress,
-                            "complete": t.complete, "vol_sol": t.vol, "vol_1m": vol_1m, "trades": len(t.upd), "trades_1m": n_1m,
+                            "complete": t.complete, "t_upd": t.upd[-1][0] if t.upd else None, "watched": t.subscribed, "vol_sol": t.vol, "vol_1m": vol_1m, "trades": len(t.upd), "trades_1m": n_1m,
                             "buys": t.buys, "sells": t.sells})
         return out
 
@@ -761,6 +774,9 @@ class FallbackFeed:
 
     def states(self) -> list[dict]:
         return self.primary.states()
+
+    def keep(self, mints) -> None:
+        self.primary.keep(mints)
 
     def migrations(self) -> list[str]:
         return self.primary.migrations()

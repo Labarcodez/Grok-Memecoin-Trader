@@ -233,6 +233,8 @@ class TrenchDesk:
 
     # ---- one pass --------------------------------------------------------------------------------
     def step(self, now: float) -> None:
+        if hasattr(self.feed, "keep"):                    # a held coin must keep its live price
+            self.feed.keep([p.mint for _, p in self.positions()] + [o["mint"] for o in self.orders])
         self.states = {s["mint"]: s for s in self.feed.states()}
         self._pad_states(now)
         self._note_launches()

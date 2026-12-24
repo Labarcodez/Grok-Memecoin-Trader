@@ -204,6 +204,12 @@ def cmd_run(a) -> int:
                   "(no entry rules; it learns what to buy. --trench-every 0 turns it off)")
     elif a.trench_every > 0:
         print("trench desk off: it needs the Helius feed (put HELIUS_API_KEY in helius.env)")
+    ticker = None
+    if hasattr(feed, "primary"):
+        from swarm.ticker import PriceTicker
+        ticker = PriceTicker(ctx, feed, eng.trenches, data / "prices.json")
+        ticker.start()
+        print("live prices on: data/prices.json is rewritten every second for the dashboard")
     base_label = "LIVE · paper"
     jarvis.label = base_label
     end = time.time() + a.minutes * 60 if a.minutes else float("inf")
@@ -225,6 +231,8 @@ def cmd_run(a) -> int:
     except KeyboardInterrupt:
         print("stopping")
     finally:
+        if ticker is not None:
+            ticker.close()
         jarvis.write()
         checkpoint.save(ctx, eng, ck)
         if eng.trenches is not None:
